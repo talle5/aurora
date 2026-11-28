@@ -32,3 +32,5 @@ export const useOcrOperation = () => {
     ),
   });
 };
+
+export const useOCROperation = useOcrOperation;

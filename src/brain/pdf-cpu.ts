@@ -1,4 +1,4 @@
-import { CustomProcessorResult } from "@app/tools/shared/useToolOperation";
+import type { CustomProcessorResult } from "@app/hooks/tools/shared/useToolOperation";
 import { loadPdfCpu, PdfEngine } from "./wasm";
 
 let engine: PdfEngine | null = null;

@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react-swc";
 import { compression, defineAlgorithm } from "vite-plugin-compression2";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { constants, brotliCompress, gzip } from "node:zlib";
@@ -91,12 +92,18 @@ function prerenderOgPlugin(): PluginOption {
   return {
     name: "prerender-og",
     apply: "build" as const,
-    async closeBundle() {
+    async writeBundle() {
+      const distDir = path.resolve(__dirname, "dist");
+      if (!existsSync(path.join(distDir, "index.html"))) {
+        return;
+      }
       const { prerenderOg } = await import("./scripts/og-prerender.mjs");
+      const vercelHost =
+        process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
       const ogBase = (
         process.env.VITE_OG_BASE_URL ||
         process.env.CF_PAGES_URL ||
-        ""
+        (vercelHost ? `https://${vercelHost}` : "")
       ).replace(/\/+$/, "");
       // Absolute deploy base for nested routes' <base href> (matches vite `base`).
       const subpath = (process.env.RUN_SUBPATH || "").replace(/^\/+|\/+$/g, "");
@@ -116,7 +123,6 @@ function prerenderOgPlugin(): PluginOption {
         );
         return;
       }
-      const distDir = path.resolve(__dirname, "dist");
       const count = await prerenderOg({ distDir, manifest, ogBase, baseHref });
       console.log(
         `[prerender-og] wrote ${count} prerendered route pages` +
@@ -181,6 +187,12 @@ export default defineConfig(async ({ mode, command }) => {
     .map((host) => host.trim())
     .filter(Boolean);
 
+  const isVercel = process.env.VERCEL === "1";
+  const wasmCopyTargets = [
+    { src: "pdfcpu-wasm/pdfcpu.wasm", dest: "wasm" },
+    { src: "pdfcpu-wasm/wasm_exec.js", dest: "wasm" },
+  ].filter((target) => existsSync(path.resolve(__dirname, target.src)));
+
   return {
     define: {
       __DEV_WORKTREE_LABEL__: JSON.stringify(devWorktreeLabel),
@@ -193,18 +205,22 @@ export default defineConfig(async ({ mode, command }) => {
     plugins: [
       react(),
       ...(runSubpath ? [subpathBareRedirectPlugin(runSubpath)] : []),
-      compression({
-        threshold: 1024,
-        exclude: [/\.(png|jpg|jpeg|gif|webp|woff|woff2)$/],
-        algorithms: [
-          defineAlgorithm("gzip", { level: 9 }),
-          defineAlgorithm("brotliCompress", {
-            params: {
-              [constants.BROTLI_PARAM_QUALITY]: 11,
-            },
-          }),
-        ],
-      }),
+      ...(isVercel
+        ? []
+        : [
+            compression({
+              threshold: 1024,
+              exclude: [/\.(png|jpg|jpeg|gif|webp|woff|woff2)$/],
+              algorithms: [
+                defineAlgorithm("gzip", { level: 9 }),
+                defineAlgorithm("brotliCompress", {
+                  params: {
+                    [constants.BROTLI_PARAM_QUALITY]: 11,
+                  },
+                }),
+              ],
+            }),
+          ]),
       // Set ANALYZE=true to emit dist/stats.html (treemap) alongside the
       // build; rollup-plugin-visualizer is ESM-only so we import dynamically.
       ...(process.env.ANALYZE === "true"
@@ -250,17 +266,10 @@ export default defineConfig(async ({ mode, command }) => {
             src: "src/assets/brand/modern-logo/*",
             dest: "modern-logo",
           },
-          {
-            src: "pdfcpu-wasm/pdfcpu.wasm",
-            dest: "wasm",
-          },
-          {
-            src: "pdfcpu-wasm/wasm_exec.js",
-            dest: "wasm",
-          },
+          ...wasmCopyTargets,
         ],
       }),
-      compressStaticCopyPlugin(),
+      ...(isVercel ? [] : [compressStaticCopyPlugin()]),
       prerenderOgPlugin(),
     ],
     server: {
@@ -308,7 +317,7 @@ export default defineConfig(async ({ mode, command }) => {
     // relative URLs (manifest.json, favicon) against the base's *directory*.
     base: runSubpath
       ? `/${runSubpath}/`
-      : process.env.VITE_BUILD_FOR_PREVIEW === "1"
+      : isVercel || process.env.VITE_BUILD_FOR_PREVIEW === "1"
         ? "/"
         : "./",
   };

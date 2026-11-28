@@ -62,7 +62,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/generate-icons.js && node scripts/fetch-wasm.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc6 --noEmit",
     "lint": "eslint src scripts",
@@ -75,6 +75,7 @@
     "generate:og": "node scripts/generate-og-metadata.mjs",
     "generate:licenses": "node scripts/generate-licenses.js",
     "wasm:build": "cd pdfcpu-wasm && GOOS=js GOARCH=wasm go build -trimpath -ldflags=\"-s -w\" -o pdfcpu.wasm ./cmd/wasm",
+    "wasm:fetch": "node scripts/fetch-wasm.mjs",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
   },
