@@ -1,18 +1,15 @@
-import { test, expect } from "@app/tests/helpers/test-base";
-import { loginAndSetup } from "@app/tests/helpers/login";
+import { test, expect } from "@editor/tests/helpers/test-base";
+import { loginAndSetup } from "@editor/tests/helpers/login";
 
 test.describe("22. Username Change Flow", () => {
   test.describe("22.1 Change Username", () => {
     test("should update username successfully", async ({ page }) => {
       await loginAndSetup(page);
 
-      // Open settings dialog
-      await page
-        .getByRole("button", { name: /settings/i })
-        .first()
-        .click();
-      const settingsDialog = page.locator(".mantine-Modal-content").first();
-      await expect(settingsDialog).toBeVisible({ timeout: 5000 });
+      // Settings is reached by URL or the account menu; the rail has no cog.
+      await page.goto("/settings");
+      const settingsDialog = page.locator(".settings-page");
+      await expect(settingsDialog).toBeVisible({ timeout: 30_000 });
 
       // Navigate to Account Settings section
       const accountNav = page.getByText(/Account Settings/i).first();

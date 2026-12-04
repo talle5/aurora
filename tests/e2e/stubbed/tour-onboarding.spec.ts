@@ -1,6 +1,11 @@
 import path from "path";
-import { test, expect } from "@app/tests/helpers/stub-test-base";
-import { uploadFiles, openSettings } from "@app/tests/helpers/ui-helpers";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
+import {
+  uploadFiles,
+  openSettings,
+  expandSettingsGroups,
+  revealPickerTool,
+} from "@editor/tests/helpers/ui-helpers";
 
 /**
  * Tour selector integrity tests.
@@ -51,9 +56,8 @@ test.describe("15.1 Tour selectors - static layout", () => {
   });
 
   test("tool-button-crop is present in tool panel", async ({ page }) => {
-    await expect(
-      page.locator('[data-tour="tool-button-crop"]').first(),
-    ).toBeVisible({ timeout: 10_000 });
+    const tile = await revealPickerTool(page, "crop");
+    await expect(tile.first()).toBeVisible({ timeout: 10_000 });
   });
 
   // help-button: not yet implemented in the redesigned FileSidebar layout.
@@ -178,9 +182,10 @@ test.describe("15.6 Tour selectors - config modal", () => {
     });
   });
 
-  test("settings-content-area is present", async ({ page }) => {
+  test("settings-tours is present on About", async ({ page }) => {
+    await page.goto("/settings/about", { waitUntil: "domcontentloaded" });
     await expect(
-      page.locator('[data-tour="settings-content-area"]').first(),
+      page.locator('[data-tour="settings-tours"]').first(),
     ).toBeVisible({ timeout: 10_000 });
   });
 });
@@ -200,21 +205,19 @@ test.describe("15.7 Tour selectors - admin modal nav items", () => {
   });
 
   const adminNavSections = [
-    "people",
-    "teams",
+    "users",
     "adminGeneral",
-    "adminFeatures",
-    "adminEndpoints",
     "adminDatabase",
-    "adminConnections",
+    "adminSecurity",
     "adminAudit",
     "adminUsage",
-    "help",
+    "about",
   ] as const;
 
   for (const section of adminNavSections) {
     test(`admin-${section}-nav is present`, async ({ page }) => {
       await openSettings(page);
+      await expandSettingsGroups(page);
       const navItem = page
         .locator(`[data-tour="admin-${section}-nav"]`)
         .first();

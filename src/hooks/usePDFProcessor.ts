@@ -1,7 +1,8 @@
 import { useState, useCallback } from "react";
-import { PDFDocument, PDFPage } from "@app/types/pageEditor";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { createQuickKey } from "@app/types/fileContext";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { PDFDocument, PDFPage } from "@editor/types/pageEditor";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import { createQuickKey } from "@editor/types/fileContext";
 
 export function usePDFProcessor() {
   const [loading, setLoading] = useState(false);
@@ -46,7 +47,7 @@ export function usePDFProcessor() {
   // Internal function to generate thumbnail from already-opened PDF
   const generateThumbnailFromPDF = useCallback(
     async (
-      pdf: any,
+      pdf: PDFDocumentProxy,
       pageNumber: number,
       scale: number = 0.5,
     ): Promise<string> => {
@@ -62,7 +63,7 @@ export function usePDFProcessor() {
         throw new Error("Could not get canvas context");
       }
 
-      await page.render({ canvasContext: context, viewport }).promise;
+      await page.render({ canvasContext: context, viewport, canvas }).promise;
       return canvas.toDataURL();
     },
     [],

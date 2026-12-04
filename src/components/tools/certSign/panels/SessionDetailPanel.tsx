@@ -1,14 +1,18 @@
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Stack, Text, Group, Badge, Divider, Modal } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { alert } from "@app/components/toast";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import DeleteIcon from "@mui/icons-material/Delete";
-import { ParticipantListPanel } from "@app/components/tools/certSign/panels/ParticipantListPanel";
-import { SessionActionsPanel } from "@app/components/tools/certSign/panels/SessionActionsPanel";
-import { AddParticipantsFlow } from "@app/components/tools/certSign/modals/AddParticipantsFlow";
-import type { SigningDetailData } from "@app/hooks/signing/useSigningSessionController";
+import { Stack, Text, Group, Modal } from "@mantine/core";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Tooltip } from "@editor/ui/Tooltip";
+import { StatusBadge } from "@editor/ui/StatusBadge";
+import { ProgressBar } from "@editor/ui/ProgressBar";
+import { SigningSessionHeader } from "@editor/components/shared/signing/SigningSessionHeader";
+import { alert } from "@editor/components/toast";
+import { Icon } from "@editor/ui/Icon";
+import { ParticipantListPanel } from "@editor/components/tools/certSign/panels/ParticipantListPanel";
+import { SessionActionsPanel } from "@editor/components/tools/certSign/panels/SessionActionsPanel";
+import { AddParticipantsFlow } from "@editor/components/tools/certSign/modals/AddParticipantsFlow";
+import type { SigningDetailData } from "@editor/hooks/signing/useSigningSessionController";
 
 interface SessionDetailPanelProps {
   data: SigningDetailData;
@@ -24,7 +28,6 @@ export const SessionDetailPanel = ({ data }: SessionDetailPanelProps) => {
     onAddParticipants,
     onRemoveParticipant,
     onDelete,
-    onBack,
     onRefresh,
   } = data;
 
@@ -34,6 +37,10 @@ export const SessionDetailPanel = ({ data }: SessionDetailPanelProps) => {
   const [finalizing, setFinalizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [loadingPdf, setLoadingPdf] = useState(false);
+  const signedCount = session.participants.filter(
+    (p) => p.status === "SIGNED",
+  ).length;
+  const busy = finalizing || deleting || loadingPdf;
 
   // Auto-refresh every 30 seconds while the session is active.
   useEffect(() => {
@@ -149,86 +156,120 @@ export const SessionDetailPanel = ({ data }: SessionDetailPanelProps) => {
   };
 
   return (
-    <Stack gap="md" p="md" h="100%" style={{ minHeight: 0 }}>
-      <Button
-        leftSection={<ArrowBackIcon fontSize="small" />}
-        variant="tertiary"
-        size="sm"
-        onClick={onBack}
-        justify="start"
-        style={{ alignSelf: "flex-start" }}
-      >
-        {t("certSign.collab.sessionDetail.backToList", "Back to Sessions")}
-      </Button>
-
-      <Stack gap={4}>
-        <Group gap="sm" wrap="nowrap">
-          <Text size="sm" fw={600} truncate style={{ flex: 1, minWidth: 0 }}>
-            {session.documentName}
-          </Text>
-          <Badge
-            size="sm"
-            color={session.finalized ? "green" : "blue"}
-            variant="light"
-          >
-            {session.finalized
-              ? t("certSign.collab.sessionList.finalized", "Finalized")
-              : t("certSign.collab.sessionList.active", "Active")}
-          </Badge>
-        </Group>
-        {(session.ownerEmail || session.createdAt) && (
-          <Text size="xs" c="dimmed">
-            {session.ownerEmail &&
-              `${t("certSign.collab.sessionDetail.owner", "Owner")}: ${session.ownerEmail}`}
-            {session.ownerEmail && session.createdAt && " • "}
-            {session.createdAt &&
-              new Date(session.createdAt).toLocaleDateString()}
-          </Text>
-        )}
-      </Stack>
-
-      <Divider />
-
-      {/* Participants — scrollable, bounded so actions stay visible */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        <ParticipantListPanel
-          participants={session.participants}
-          finalized={session.finalized}
-          onRemove={handleRemoveParticipant}
+    <div className="signing-detail">
+      <div className="signing-detail__body">
+        <SigningSessionHeader
+          documentName={session.documentName}
+          owner={session.ownerEmail}
+          createdAt={session.createdAt}
+          dueDate={session.dueDate}
+          message={session.message}
+          status={
+            <StatusBadge tone={session.finalized ? "success" : "info"}>
+              {session.finalized
+                ? t("certSign.collab.sessionList.finalized", "Finalized")
+                : t("certSign.collab.sessionList.active", "Active")}
+            </StatusBadge>
+          }
+          actions={
+            !session.finalized && (
+              <Tooltip
+                content={t(
+                  "certSign.collab.sessionDetail.deleteSession",
+                  "Delete Session",
+                )}
+              >
+                <ActionIcon
+                  variant="tertiary"
+                  accent="neutral"
+                  aria-label={t(
+                    "certSign.collab.sessionDetail.deleteSession",
+                    "Delete Session",
+                  )}
+                  disabled={busy}
+                  onClick={() => setDeleteModalOpen(true)}
+                >
+                  <Icon name="trash" size={18} />
+                </ActionIcon>
+              </Tooltip>
+            )
+          }
         />
+        <div className="signing-detail__summary">
+          <div className="signing-detail__heading">
+            <h3>{t("signingDetail.progress", "Signature progress")}</h3>
+            <StatusBadge
+              tone={
+                signedCount === session.participants.length && signedCount > 0
+                  ? "success"
+                  : "neutral"
+              }
+              showDot={false}
+            >
+              {t("signingDetail.signedCount", "{{signed}} / {{total}} signed", {
+                signed: signedCount,
+                total: session.participants.length,
+              })}
+            </StatusBadge>
+          </div>
+          <ProgressBar
+            value={
+              session.participants.length
+                ? signedCount / session.participants.length
+                : 0
+            }
+            label={t("signingDetail.progress", "Signature progress")}
+          />
+        </div>
+        <section className="signing-detail__section">
+          <div className="signing-detail__heading">
+            <h3>
+              {t("certSign.collab.sessionDetail.participants", "Participants")}
+            </h3>
+            {!session.finalized && (
+              <Button
+                size="sm"
+                variant="tertiary"
+                leftSection={<Icon name="plus" size={16} />}
+                disabled={busy}
+                onClick={() => setAddParticipantsModalOpen(true)}
+              >
+                {t(
+                  "certSign.collab.sessionDetail.addParticipants",
+                  "Add Participants",
+                )}
+              </Button>
+            )}
+          </div>
+          <ParticipantListPanel
+            participants={session.participants}
+            finalized={session.finalized}
+            onRemove={handleRemoveParticipant}
+            disabled={busy}
+          />
+        </section>
       </div>
-
-      <Divider />
-
-      <SessionActionsPanel
-        session={session}
-        onAddParticipants={() => setAddParticipantsModalOpen(true)}
-        onFinalize={handleFinalize}
-        onLoadSignedPdf={handleLoadSignedPdf}
-        finalizing={finalizing}
-        loadingPdf={loadingPdf}
-      />
-
-      {!session.finalized && (
-        <Button
-          leftSection={<DeleteIcon fontSize="small" />}
-          accent="danger"
-          variant="tertiary"
-          fullWidth
-          onClick={() => setDeleteModalOpen(true)}
-        >
-          {t("certSign.collab.sessionDetail.deleteSession", "Delete Session")}
-        </Button>
-      )}
-
-      {/* Add Participants Modal */}
+      <footer className="signing-detail__footer">
+        {data.onOpenMyRequest && !session.finalized && (
+          <Button onClick={data.onOpenMyRequest} disabled={busy} fullWidth>
+            {t("signingDetail.signMyRequest", "Sign this document")}
+          </Button>
+        )}
+        <SessionActionsPanel
+          session={session}
+          onFinalize={handleFinalize}
+          onLoadSignedPdf={handleLoadSignedPdf}
+          finalizing={finalizing}
+          loadingPdf={loadingPdf}
+          disabled={busy}
+        />
+      </footer>
       <AddParticipantsFlow
         opened={addParticipantsModalOpen}
         onClose={() => setAddParticipantsModalOpen(false)}
         onSubmit={handleAddParticipants}
       />
 
-      {/* Delete Confirmation Modal */}
       <Modal
         opened={deleteModalOpen}
         onClose={() => setDeleteModalOpen(false)}
@@ -257,7 +298,7 @@ export const SessionDetailPanel = ({ data }: SessionDetailPanelProps) => {
           </Group>
         </Stack>
       </Modal>
-    </Stack>
+    </div>
   );
 };
 

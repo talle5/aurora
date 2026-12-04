@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { ensureCookieConsent } from "@app/tests/helpers/login";
-import { bypassOnboarding } from "@app/tests/helpers/api-stubs";
+import { ensureCookieConsent } from "@editor/tests/helpers/login";
+import { bypassOnboarding } from "@editor/tests/helpers/api-stubs";
 
 /**
  * OAuth login round-trip via Keycloak.
@@ -58,6 +58,7 @@ test.describe("Enterprise OAuth (Keycloak) — full SSO flow", () => {
 
     // ── 2. Identity surfaced in settings → Account ────────────
     await page.locator('[data-testid="config-button"]').first().click();
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
     await page
       .getByText(/account settings/i)
       .first()

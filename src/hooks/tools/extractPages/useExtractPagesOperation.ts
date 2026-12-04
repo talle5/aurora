@@ -1,16 +1,18 @@
+import apiClient from "@editor/services/apiClient";
 import { useTranslation } from "react-i18next";
 import {
   defineCustomTool,
   useToolOperation,
   CustomProcessorResult,
-} from "@app/hooks/tools/shared/useToolOperation";
-import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
+} from "@editor/hooks/tools/shared/useToolOperation";
+import { createStandardErrorHandler } from "@editor/utils/toolErrorHandler";
 import {
+  validateExtractPagesParameters,
   ExtractPagesParameters,
   defaultParameters,
-} from "@app/hooks/tools/extractPages/useExtractPagesParameters";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { parseSelection } from "@app/utils/bulkselection/parseSelection";
+} from "@editor/hooks/tools/extractPages/useExtractPagesParameters";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import { parseSelection } from "@editor/utils/bulkselection/parseSelection";
 
 // Convert advanced page selection expression into CSV of explicit one-based page numbers
 async function resolveSelectionToCsv(
@@ -33,7 +35,9 @@ async function resolveSelectionToCsv(
 }
 
 export const extractPagesOperationConfig = defineCustomTool({
+  validateParams: validateExtractPagesParameters,
   operationType: "extractPages",
+  endpoint: "/api/v1/general/rearrange-pages",
   customProcessor: async (
     parameters: ExtractPagesParameters,
     files: File[],
@@ -48,11 +52,14 @@ export const extractPagesOperationConfig = defineCustomTool({
       formData.append("fileInput", file);
       formData.append("pageNumbers", csv);
 
-      const response = {} as any
+      const response = await apiClient.post(
+        "/api/v1/general/rearrange-pages",
+        formData,
+        { responseType: "blob" },
+      );
 
-      // Name output file with suffix
       const base = (file.name || "document.pdf").replace(/\.[^.]+$/, "");
-      const outName = `${base}_extracted_pages.pdf`;
+      const outName = `${base}.pdf`;
       const outFile = new File([response.data], outName, {
         type: "application/pdf",
       });

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
-import { CustomProcessorResult, defineCustomTool } from "@app/tools/shared/toolOperationTypes";
+import { CustomProcessorResult, defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import { RemoveImageParameters } from "@app/hooks/tools/removeImage/useRemoveImageParameters";
 
 // BYPASS: operação ainda não portada para o motor local (WASM).

@@ -6,20 +6,20 @@ import {
   type ColorType,
   type OutputOption,
   type FitOption,
-} from "@app/constants/convertConstants";
+} from "@editor/constants/convertConstants";
 import {
   getEndpointName as getEndpointNameUtil,
   getEndpointUrl,
   isImageFormat,
   isWebFormat,
   getAvailableToExtensions as getAvailableToExtensionsUtil,
-} from "@app/utils/convertUtils";
-import { detectFileExtension as detectFileExtensionUtil } from "@app/utils/fileUtils";
-import { BaseParameters } from "@app/types/parameters";
+} from "@editor/utils/convertUtils";
+import { detectFileExtension as detectFileExtensionUtil } from "@editor/utils/fileUtils";
+import { BaseParameters } from "@editor/types/parameters";
 import {
   useBaseParameters,
   BaseParametersHook,
-} from "@app/hooks/tools/shared/useBaseParameters";
+} from "@editor/hooks/tools/shared/useBaseParameters";
 import { useCallback, useMemo } from "react";
 
 export interface ConvertParameters extends BaseParameters {
@@ -46,6 +46,15 @@ export interface ConvertParameters extends BaseParameters {
     outputFormat: string;
     strict?: boolean;
   };
+  pdfUaOptions: {
+    profile: string;
+    language: string;
+    overrideLanguage: boolean;
+    title: string;
+    embedFonts: boolean;
+    /** Descriptions as `pageIndex:ordinal=text` lines, keyed as the backend hands them out. */
+    altText: string;
+  };
   pdfxOptions: {
     outputFormat: string;
   };
@@ -62,7 +71,6 @@ export interface ConvertParameters extends BaseParameters {
     dpi: number;
   };
   ebookOptions?: {
-    embedAllFonts: boolean;
     includeTableOfContents: boolean;
     includePageNumbers: boolean;
     optimizeForEbook: boolean;
@@ -108,6 +116,14 @@ export const defaultParameters: ConvertParameters = {
     outputFormat: "pdfa-2b",
     strict: false,
   },
+  pdfUaOptions: {
+    profile: "ua1",
+    language: "en-US",
+    overrideLanguage: false,
+    title: "",
+    embedFonts: true,
+    altText: "",
+  },
   pdfxOptions: {
     outputFormat: "pdfx",
   },
@@ -124,7 +140,6 @@ export const defaultParameters: ConvertParameters = {
     dpi: 150,
   },
   ebookOptions: {
-    embedAllFonts: false,
     includeTableOfContents: false,
     includePageNumbers: false,
     optimizeForEbook: false,
@@ -138,7 +153,9 @@ export const defaultParameters: ConvertParameters = {
   smartDetectionType: "none",
 };
 
-const validateParameters = (params: ConvertParameters): boolean => {
+export const validateConvertParameters = (
+  params: ConvertParameters,
+): boolean => {
   const { fromExtension, toExtension } = params;
 
   if (!fromExtension || !toExtension) return false;
@@ -191,7 +208,7 @@ export const useConvertParameters = (): ConvertParametersHook => {
     () => ({
       defaultParameters,
       endpointName: getEndpointName,
-      validateFn: validateParameters,
+      validateFn: validateConvertParameters,
     }),
     [],
   );

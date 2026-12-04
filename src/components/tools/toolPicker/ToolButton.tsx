@@ -1,28 +1,28 @@
 import React, { memo } from "react";
 import { Badge } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "@app/components/shared/Tooltip";
-import { ToolIcon } from "@app/components/shared/ToolIcon";
-import { ToolRegistryEntry } from "@app/data/toolsTaxonomy";
-import { useToolNavigation } from "@app/hooks/useToolNavigation";
-import { handleUnlessSpecialClick } from "@app/utils/clickHandlers";
-import FitText from "@app/components/shared/FitText";
-import { useHotkeys } from "@app/contexts/HotkeyContext";
-import HotkeyDisplay from "@app/components/hotkeys/HotkeyDisplay";
-import FavoriteStar from "@app/components/tools/toolPicker/FavoriteStar";
+import { Tooltip } from "@editor/components/shared/Tooltip";
+import { ToolIcon } from "@editor/components/shared/ToolIcon";
+import { ToolRegistryEntry } from "@editor/data/toolsTaxonomy";
+import { useToolNavigation } from "@editor/hooks/useToolNavigation";
+import { handleUnlessSpecialClick } from "@editor/utils/clickHandlers";
+import FitText from "@editor/components/shared/FitText";
+import { useHotkeys } from "@editor/contexts/HotkeyContext";
+import HotkeyDisplay from "@editor/components/hotkeys/HotkeyDisplay";
+import FavoriteStar from "@editor/components/tools/toolPicker/FavoriteStar";
 import {
   useToolWorkflowActions,
   useToolWorkflowData,
-} from "@app/contexts/ToolWorkflowContext";
-import type { ToolId } from "@app/types/toolId";
+} from "@editor/contexts/ToolWorkflowContext";
+import type { ToolId } from "@editor/types/toolId";
 import {
   getToolDisabledReason,
-  getDisabledLabel,
-} from "@app/components/tools/fullscreen/shared";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
-import { CloudBadge } from "@app/components/shared/CloudBadge";
-import { useWillUseCloud } from "@app/hooks/useWillUseCloud";
+  resolveDisabledMessage,
+} from "@editor/components/tools/fullscreen/shared";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { CloudBadge } from "@editor/components/shared/CloudBadge";
+import { useWillUseCloud } from "@editor/hooks/useWillUseCloud";
 
 interface ToolButtonProps {
   id: ToolId;
@@ -74,7 +74,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
   const { hotkeys } = useHotkeys();
   const binding = hotkeys[id];
   const { getToolNavigation } = useToolNavigation();
-  const fav = isFavorite(id as ToolId);
+  const fav = isFavorite(id);
 
   // Check if this tool will route to SaaS backend (desktop only)
   const rawEndpoint = tool.operationConfig?.endpoint;
@@ -102,9 +102,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
       ? getToolNavigation(id, tool)
       : null;
 
-  const { key: disabledKey, fallback: disabledFallback } =
-    getDisabledLabel(disabledReason);
-  const disabledMessage = t(disabledKey, disabledFallback);
+  const disabledMessage = resolveDisabledMessage(t, disabledReason, tool);
 
   const tooltipContent = visuallyUnavailable ? (
     <span>
@@ -145,7 +143,11 @@ const ToolButton: React.FC<ToolButtonProps> = ({
     </div>
   );
   const buttonIcon = (
-    <ToolIcon icon={tool.icon} opacity={visuallyUnavailable ? 0.25 : 1} />
+    <ToolIcon
+      icon={tool.icon}
+      color="var(--tool-button-fg)"
+      opacity={visuallyUnavailable ? 0.25 : 1}
+    />
   );
   const buttonContent = (
     <div
@@ -286,7 +288,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
       accent="neutral"
       onClick={() => handleClick(id)}
       size="sm"
-      p="sm"
+      p="none"
       fullWidth
       justify="start"
       className="tool-button"
@@ -297,6 +299,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
         borderRadius: 0,
         cursor: visuallyUnavailable ? "not-allowed" : undefined,
         overflow: "visible",
+        ...selectedBg,
       }}
     >
       {buttonContent}
@@ -307,7 +310,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
     hasStars && !visuallyUnavailable ? (
       <FavoriteStar
         isFavorite={fav}
-        onToggle={() => toggleFavorite(id as ToolId)}
+        onToggle={() => toggleFavorite(id)}
         className="tool-button-star"
         size="xs"
       />

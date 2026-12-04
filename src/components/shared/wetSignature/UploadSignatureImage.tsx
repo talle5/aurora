@@ -1,10 +1,9 @@
 import { useState, useRef } from "react";
 import { Stack, Text, Image } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
-import DeleteIcon from "@mui/icons-material/Delete";
-
+import { Icon } from "@editor/ui/Icon";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 interface UploadSignatureImageProps {
   signature: string | null;
   onChange: (signature: string | null) => void;
@@ -94,7 +93,11 @@ export const UploadSignatureImage: React.FC<UploadSignatureImageProps> = ({
           >
             <Image
               src={signature}
-              alt="Signature"
+              className={privateContentClassName}
+              alt={t(
+                "certSign.collab.signRequest.signatureImageAlt",
+                "Signature",
+              )}
               fit="contain"
               style={{ maxHeight: "150px", maxWidth: "100%" }}
             />
@@ -103,7 +106,7 @@ export const UploadSignatureImage: React.FC<UploadSignatureImageProps> = ({
           <Button
             variant="secondary"
             accent="danger"
-            leftSection={<DeleteIcon sx={{ fontSize: 16 }} />}
+            leftSection={<Icon name="trash" size={16} />}
             onClick={handleClear}
             disabled={disabled}
             fullWidth
@@ -114,7 +117,7 @@ export const UploadSignatureImage: React.FC<UploadSignatureImageProps> = ({
       ) : (
         <Button
           variant="secondary"
-          leftSection={<UploadFileIcon sx={{ fontSize: 16 }} />}
+          leftSection={<Icon name="file-up" size={16} />}
           onClick={handleUploadClick}
           disabled={disabled}
           fullWidth
@@ -124,7 +127,7 @@ export const UploadSignatureImage: React.FC<UploadSignatureImageProps> = ({
       )}
 
       {error && (
-        <Text size="xs" c="red">
+        <Text size="xs" c="var(--color-red-dark)">
           {error}
         </Text>
       )}

@@ -9,10 +9,10 @@ import {
   Table,
   Text,
 } from "@mantine/core";
-import SortIcon from "@mui/icons-material/Sort";
+import { Icon } from "@editor/ui/Icon";
 import { useTranslation } from "react-i18next";
 
-import { formatFileSize } from "@app/utils/fileUtils";
+import { formatFileSize } from "@editor/utils/fileUtils";
 
 // ─── CSV parser ───────────────────────────────────────────────────────────────
 
@@ -210,9 +210,10 @@ export function CsvViewer({ file, isTsv }: CsvViewerProps) {
                     <Text size="xs" fw={600} truncate style={{ maxWidth: 200 }}>
                       {h || t("viewer.nonPdf.columnDefault", { index: i + 1 })}
                     </Text>
-                    <SortIcon
+                    <Icon
+                      name="list-sort-descending"
+                      size={"0.85rem"}
                       style={{
-                        fontSize: "0.85rem",
                         opacity: sortCol === i ? 1 : 0.3,
                         color:
                           sortCol === i

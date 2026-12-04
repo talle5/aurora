@@ -9,33 +9,40 @@ import {
   Group,
   Box,
 } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { SegmentedControl } from "@app/ui/SegmentedControl";
-import { SignParameters } from "@app/hooks/tools/sign/useSignParameters";
-import { useSignature } from "@app/contexts/SignatureContext";
-import { useViewer } from "@app/contexts/ViewerContext";
+import { Button } from "@editor/ui/Button";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
+import { SignParameters } from "@editor/hooks/tools/sign/useSignParameters";
+import { useSignature } from "@editor/contexts/SignatureContext";
+import { useHistoryAvailability } from "@editor/hooks/useHistoryAvailability";
+import { useViewer } from "@editor/contexts/ViewerContext";
 import {
   PLACEMENT_ACTIVATION_DELAY,
   FILE_SWITCH_ACTIVATION_DELAY,
-} from "@app/constants/signConstants";
+} from "@editor/constants/signConstants";
 
 // Import the new reusable components
-import { DrawingCanvas } from "@app/components/annotation/shared/DrawingCanvas";
-import { DrawingControls } from "@app/components/annotation/shared/DrawingControls";
-import { ImageUploader } from "@app/components/annotation/shared/ImageUploader";
-import { TextInputWithFont } from "@app/components/annotation/shared/TextInputWithFont";
-import { ColorPicker } from "@app/components/annotation/shared/ColorPicker";
-import { LocalIcon } from "@app/components/shared/LocalIcon";
+import { DrawingCanvas } from "@editor/components/annotation/shared/DrawingCanvas";
+import { DrawingControls } from "@editor/components/annotation/shared/DrawingControls";
+import { ImageUploader } from "@editor/components/annotation/shared/ImageUploader";
+import { TextInputWithFont } from "@editor/components/annotation/shared/TextInputWithFont";
+import { ColorPicker } from "@editor/components/annotation/shared/ColorPicker";
 import {
   useSavedSignatures,
   SavedSignature,
   SavedSignaturePayload,
   SavedSignatureType,
   AddSignatureResult,
-} from "@app/hooks/tools/sign/useSavedSignatures";
-import { SavedSignaturesSection } from "@app/components/tools/sign/SavedSignaturesSection";
-import { buildSignaturePreview } from "@app/utils/signaturePreview";
+} from "@editor/hooks/tools/sign/useSavedSignatures";
+import { SavedSignaturesSection } from "@editor/components/tools/sign/SavedSignaturesSection";
+import MobileSignatureModal, {
+  type MobileSignaturePayload,
+} from "@editor/components/tools/sign/MobileSignatureModal";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { useIsMobile } from "@editor/hooks/useIsMobile";
+import { buildSignaturePreview } from "@editor/utils/signaturePreview";
 
+import { Icon, type IconName } from "@editor/ui/Icon";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 type SignatureDrafts = {
   canvas?: string;
   image?: string;
@@ -92,11 +99,7 @@ const SignSettings = ({
   const { t } = useTranslation();
   const { isPlacementMode, signaturesApplied, historyApiRef } = useSignature();
   const { activeFileIndex } = useViewer();
-  const [historyAvailability, setHistoryAvailability] = useState({
-    canUndo: false,
-    canRedo: false,
-  });
-  const historyApiInstance = historyApiRef.current;
+  const historyAvailability = useHistoryAvailability(historyApiRef);
   const translate = useCallback(
     (key: string, defaultValue: string, options?: Record<string, unknown>) =>
       t(`${translationScope}.${key}`, { defaultValue, ...options }),
@@ -116,6 +119,12 @@ const SignSettings = ({
   const [isColorPickerOpen, setIsColorPickerOpen] = useState(false);
   const [isPlacementManuallyPaused, setPlacementManuallyPaused] =
     useState(false);
+  const [isMobileSignModalOpen, setIsMobileSignModalOpen] = useState(false);
+  const { config } = useAppConfig();
+  const isMobileViewport = useIsMobile();
+  // Drawing on a phone needs a second device, so the QR entry is desktop-only.
+  const canDrawOnPhone =
+    Boolean(config?.enableMobileSignature) && !isMobileViewport;
 
   // State for different signature types
   const [canvasSignatureData, setCanvasSignatureData] = useState<
@@ -396,7 +405,7 @@ const SignSettings = ({
     isReady: boolean,
     onClick: (scope: "personal" | "shared") => void,
     scope: "personal" | "shared",
-    icon: string,
+    icon: IconName,
     label: string,
   ) => {
     if (!canUseSavedLibrary) {
@@ -443,7 +452,7 @@ const SignSettings = ({
         disabled={
           !isReady || disabled || isSavedSignatureLimitReached || !hasChanges
         }
-        leftSection={<LocalIcon icon={icon} width={16} height={16} />}
+        leftSection={<Icon name={icon} size={16} />}
       >
         {label}
       </Button>
@@ -474,7 +483,7 @@ const SignSettings = ({
       isReady,
       onClick,
       "personal",
-      "person-rounded",
+      "user",
       translate("saved.savePersonal", "Save Personal"),
     );
 
@@ -483,7 +492,7 @@ const SignSettings = ({
       isReady,
       onClick,
       "shared",
-      "groups-rounded",
+      "users",
       translate("saved.saveShared", "Save Shared"),
     );
 
@@ -508,7 +517,7 @@ const SignSettings = ({
       return;
     }
     const nextSource = allowedSignatureSources.includes(
-      parameters.signatureType as SignatureSource,
+      parameters.signatureType,
     )
       ? (parameters.signatureType as SignatureSource)
       : effectiveDefaultSource;
@@ -547,27 +556,6 @@ const SignSettings = ({
       setPlacementManuallyPaused(false);
     }
   }, [signaturesApplied]);
-
-  useEffect(() => {
-    if (!historyApiInstance) {
-      setHistoryAvailability({ canUndo: false, canRedo: false });
-      return;
-    }
-
-    const updateAvailability = () => {
-      setHistoryAvailability({
-        canUndo: historyApiInstance.canUndo?.() ?? false,
-        canRedo: historyApiInstance.canRedo?.() ?? false,
-      });
-    };
-
-    const unsubscribe = historyApiInstance.subscribe?.(updateAvailability);
-    updateAvailability();
-
-    return () => {
-      unsubscribe?.();
-    };
-  }, [historyApiInstance]);
 
   // Handle image upload
   const handleImageChange = async (file: File | null) => {
@@ -623,6 +611,71 @@ const SignSettings = ({
       });
     },
     [onActivateSignaturePlacement],
+  );
+
+  // Route a signature made on a phone to the matching source, mirroring
+  // handleUseSavedSignature: ink is a canvas signature, a photo is an image
+  // signature, and typed text stays editable text rather than baked pixels.
+  const handleMobileSignatureReceived = useCallback(
+    (payload: MobileSignaturePayload) => {
+      // Receiving a signature is as clear an intent to place it as drawing
+      // one, so placement goes live even if it was paused beforehand.
+      setPlacementManuallyPaused(false);
+      lastAppliedPlacementKey.current = null;
+      if (payload.kind === "draw") {
+        if (parameters.signatureType !== "canvas") {
+          onParameterChange("signatureType", "canvas");
+        }
+        handleCanvasSignatureChange(payload.dataUrl);
+      } else if (payload.kind === "photo") {
+        if (parameters.signatureType !== "image") {
+          onParameterChange("signatureType", "image");
+        }
+        setImageSignatureData(payload.dataUrl);
+      } else {
+        if (parameters.signatureType !== "text") {
+          onParameterChange("signatureType", "text");
+        }
+        onParameterChange("signerName", payload.text);
+        onParameterChange("fontFamily", payload.fontFamily);
+        onParameterChange("textColor", payload.color);
+        // Move the draft mirror in the same commit as the parameters. The
+        // record/restore effect pair otherwise sees them one commit apart and
+        // ping-pongs old draft against new params, wiping the received text
+        // and looping until React aborts the update depth.
+        const nextDraft = {
+          signerName: payload.text,
+          fontSize: parameters.fontSize ?? 16,
+          fontFamily: payload.fontFamily,
+          textColor: payload.color,
+        };
+        lastSyncedTextDraft.current = nextDraft;
+        setSignatureDrafts((prev) => ({ ...prev, text: nextDraft }));
+      }
+      // Activate directly for every kind: the canvas-change handler only
+      // activates when the data actually changed, and the auto-activate
+      // effect only reacts to state transitions - neither fires for a
+      // repeat of the same signature. Fired twice because the first shot can
+      // land between the receive commit and the ready-state settling, where
+      // the placement effect immediately deactivates it; the second shot is
+      // after everything has settled, and re-activating is idempotent.
+      if (typeof window !== "undefined") {
+        window.setTimeout(
+          () => onActivateSignaturePlacement?.(),
+          PLACEMENT_ACTIVATION_DELAY,
+        );
+        window.setTimeout(() => onActivateSignaturePlacement?.(), 500);
+      } else {
+        onActivateSignaturePlacement?.();
+      }
+    },
+    [
+      parameters.signatureType,
+      parameters.fontSize,
+      onParameterChange,
+      handleCanvasSignatureChange,
+      onActivateSignaturePlacement,
+    ],
   );
 
   const hasCanvasSignature = useMemo(
@@ -980,6 +1033,30 @@ const SignSettings = ({
     if (signatureSource === "image") {
       return (
         <Stack gap="xs">
+          {imageSignatureData && (
+            <Box
+              style={{
+                border: "1px solid var(--mantine-color-default-border)",
+                borderRadius: "var(--mantine-radius-default)",
+                // Signatures are stamped on paper-white pages, so preview on white.
+                background: "white",
+                padding: "0.5rem",
+                display: "flex",
+                justifyContent: "center",
+              }}
+            >
+              <img
+                src={imageSignatureData}
+                className={privateContentClassName}
+                alt={translate("image.previewAlt", "Current image signature")}
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: 120,
+                  objectFit: "contain",
+                }}
+              />
+            </Box>
+          )}
           <ImageUploader
             onImageChange={handleImageChange}
             disabled={disabled}
@@ -1126,9 +1203,7 @@ const SignSettings = ({
             aria-label={translate("mode.pause", "Pause placement")}
             onClick={handlePausePlacement}
             disabled={disabled || !onDeactivateSignature}
-            leftSection={
-              <LocalIcon icon="pause-circle-rounded" width={20} height={20} />
-            }
+            leftSection={<Icon name="circle-pause" size={20} />}
           >
             {translate("mode.pause", "Pause placement")}
           </Button>
@@ -1142,9 +1217,7 @@ const SignSettings = ({
             disabled={
               disabled || !isCurrentTypeReady || !onActivateSignaturePlacement
             }
-            leftSection={
-              <LocalIcon icon="play-arrow-rounded" width={20} height={20} />
-            }
+            leftSection={<Icon name="play" size={20} />}
           >
             {translate("mode.resume", "Resume placement")}
           </Button>
@@ -1161,13 +1234,29 @@ const SignSettings = ({
             "Choose how you want to create the signature",
           )}
         </Text>
+        {canDrawOnPhone && (
+          <>
+            <Button
+              variant="secondary"
+              fullWidth
+              disabled={disabled}
+              leftSection={<Icon name="qr-code" size="1rem" />}
+              onClick={() => setIsMobileSignModalOpen(true)}
+            >
+              {t("sign.mobile.createFromPhone", "Mobile upload")}
+            </Button>
+            <MobileSignatureModal
+              opened={isMobileSignModalOpen}
+              onClose={() => setIsMobileSignModalOpen(false)}
+              onSignatureReceived={handleMobileSignatureReceived}
+            />
+          </>
+        )}
         {sourceOptions.length > 1 && (
           <SegmentedControl
             value={signatureSource}
             fullWidth
-            onChange={(value) =>
-              handleSignatureSourceChange(value as SignatureSource)
-            }
+            onChange={(value) => handleSignatureSourceChange(value)}
             options={sourceOptions}
           />
         )}

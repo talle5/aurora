@@ -15,6 +15,7 @@
  * dialog Alert pattern.
  */
 
+import { useLocalProcessingOnly } from "@editor/hooks/useLocalProcessingOnly";
 import React, {
   createContext,
   useCallback,
@@ -25,20 +26,33 @@ import React, {
   useState,
 } from "react";
 
-import { folderStorage } from "@app/services/folderStorage";
+import i18n from "i18next";
+import { folderStorage } from "@editor/services/folderStorage";
+import { virtualFolderStorage } from "@editor/services/virtualFolderStorage";
+import { localFolderStorage } from "@editor/services/localFolderStorage";
+import { folderSyncService } from "@editor/services/folderSyncService";
 import {
   FolderBreadcrumbEntry,
   FolderId,
+  FolderKind,
   FolderRecord,
   FolderTreeNode,
   ROOT_FOLDER_ID,
   createFolderId,
+  diskFolderId,
+  diskFolderPath,
+  folderKind,
+  isDiskFolderId,
   pickFolderColor,
-} from "@app/types/folder";
-import { useIndexedDB } from "@app/contexts/IndexedDBContext";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
+} from "@editor/types/folder";
+import { directoryKey } from "@editor/services/localFolderStorage";
+import { makeDiskDirectory } from "@editor/services/localFolderContents";
+import { useIndexedDB } from "@editor/contexts/IndexedDBContext";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { useAuth } from "@editor/auth/UseSession";
 import { useLocation } from "react-router-dom";
-import { isAuthRoute } from "@app/constants/routes";
+import { isAuthRoute } from "@editor/constants/routes";
+import { getFolderChain } from "@editor/utils/folderPath";
 
 interface FolderContextValue {
   folders: FolderRecord[];
@@ -86,9 +100,11 @@ interface FolderContextValue {
     ok: boolean;
     reason?: "endpoint-missing" | "network" | "server" | "client";
   }>;
+  /** Create a folder. A child takes its parent's kind; only a root create chooses. */
   createFolder: (
     name: string,
     parentFolderId?: FolderId | null,
+    kind?: FolderKind,
   ) => Promise<FolderRecord>;
   renameFolder: (id: FolderId, name: string) => Promise<FolderRecord | null>;
   moveFolder: (
@@ -100,6 +116,14 @@ interface FolderContextValue {
     appearance: { color?: string; icon?: string | null },
   ) => Promise<FolderRecord | null>;
   deleteFolder: (id: FolderId) => Promise<FolderId[]>;
+  /** Idempotent per directory: mounting one already mounted returns its record. */
+  mountLocalFolder: (directory: string, name: string) => Promise<FolderRecord>;
+  registerDiskSubfolders: (parentId: FolderId, records: FolderRecord[]) => void;
+  /**
+   * Rebuild the records behind a disk-subfolder id, for a link arriving before any
+   * listing ran. True when it sits under a known mount and is now registered.
+   */
+  resolveDiskFolder: (id: FolderId) => boolean;
 
   getChildFolderIds: (parentId: FolderId | null) => FolderId[];
   isDescendant: (candidateId: FolderId, ancestorId: FolderId | null) => boolean;
@@ -144,6 +168,25 @@ function buildTree(folders: FolderRecord[]): FolderTreeNode[] {
   return build(ROOT_FOLDER_ID, 0);
 }
 
+/** The record a subdirectory of a mount presents as: kind local, path as id. */
+function diskSubfolderRecord(
+  path: string,
+  name: string,
+  parentFolderId: FolderId,
+): FolderRecord {
+  const now = Date.now();
+  return {
+    id: diskFolderId(path),
+    kind: "local",
+    name,
+    parentFolderId,
+    directory: path,
+    color: pickFolderColor(name),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 /** Convert a server-side error to a banner-ready user message. */
 function formatServerError(err: unknown): string {
   if (err && typeof err === "object" && "response" in err) {
@@ -166,7 +209,12 @@ function formatServerError(err: unknown): string {
       response?.data?.errors?.[0]?.defaultMessage;
     if (msg) return status ? `${msg} (HTTP ${status})` : msg;
   }
-  return err instanceof Error ? err.message : "Folder operation failed";
+  return err instanceof Error
+    ? err.message
+    : i18n.t(
+        "filesPage.error.folderOperationFailed",
+        "Folder operation failed",
+      );
 }
 
 /**
@@ -233,13 +281,36 @@ function shouldStrandedReset(
   for (let i = 0; i < 50 && cursor; i++) {
     if (removedSet.has(cursor)) return true;
     const node = byId.get(cursor);
-    cursor = (node?.parentFolderId ?? null) as FolderId | null;
+    cursor = node?.parentFolderId ?? null;
   }
   return false;
 }
 
 export function FolderProvider({ children }: FolderProviderProps) {
-  const [folders, setFolders] = useState<FolderRecord[]>([]);
+  const localOnly = useLocalProcessingOnly();
+  const [storedFolders, setFolders] = useState<FolderRecord[]>([]);
+  // Never persisted: a directory is its own record, so a listing rebuilds these.
+  const [diskSubfolders, setDiskSubfolders] = useState<
+    Map<FolderId, FolderRecord[]>
+  >(() => new Map());
+  const folders = useMemo(() => {
+    const known = new Set(storedFolders.map((f) => f.id));
+    const synthesized: FolderRecord[] = [];
+    for (const records of diskSubfolders.values()) {
+      for (const record of records) {
+        if (!known.has(record.id)) {
+          known.add(record.id);
+          synthesized.push(record);
+        }
+      }
+    }
+    const combined = synthesized.length
+      ? [...storedFolders, ...synthesized]
+      : storedFolders;
+    return localOnly
+      ? combined.filter((folder) => folderKind(folder) !== "server")
+      : combined;
+  }, [storedFolders, diskSubfolders, localOnly]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Start `false` so folder-mutation buttons are disabled until the first
@@ -264,12 +335,28 @@ export function FolderProvider({ children }: FolderProviderProps) {
     };
   }, []);
 
+  const serverSnapshotVersion = useRef(0);
+
   const refresh = useCallback(async () => {
+    const versionAtStart = serverSnapshotVersion.current;
     setLoading(true);
     try {
-      const all = await folderStorage.getAllFolders();
+      // Three systems of record behind one list; kind says which rules a row follows.
+      const [server, virtual, local] = await Promise.all([
+        folderStorage.getAllFolders(),
+        virtualFolderStorage.getAllFolders(),
+        localFolderStorage.getAllFolders(),
+      ]);
       if (!mountedRef.current) return;
-      setFolders(all);
+      setFolders((current) =>
+        serverSnapshotVersion.current === versionAtStart
+          ? [...server, ...virtual, ...local]
+          : [
+              ...current.filter((folder) => folderKind(folder) === "server"),
+              ...virtual,
+              ...local,
+            ],
+      );
     } catch (err) {
       console.error("[FolderContext] cache read failed", err);
       if (mountedRef.current) {
@@ -295,18 +382,63 @@ export function FolderProvider({ children }: FolderProviderProps) {
   const pullFromServer = useCallback(async (): Promise<PullResult> => {
     if (pullInFlight.current) return pullInFlight.current;
     const promise: Promise<PullResult> = (async () => {
+      let remote: FolderRecord[];
+      try {
+        remote = await folderSyncService.list();
+      } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response
+          ?.status;
+        if (status === 404) {
+          // Storage backend not deployed in this build - expected for
+          // core-only.
+          if (mountedRef.current) setServerReachable(false);
+          return { ok: false, reason: "endpoint-missing" };
+        }
+        if (mountedRef.current) {
+          setServerReachable(false);
+          // Only surface a banner when this is a server-side outage or
+          // network glitch the user can act on. 4xx responses are
+          // configuration / auth signals - the deployment chose to disable
+          // storage (403 "Storage is disabled") or the user simply isn't
+          // logged in yet (401) - in both cases the "Folder sync failed"
+          // banner is noise the user can't fix from inside the file
+          // manager. Folder-mutation buttons get individual disabled
+          // tooltips via `serverReachable`, which is enough signal.
+          if (status === undefined || status >= 500) {
+            console.warn("[FolderContext] pullFromServer failed", err);
+            setError(
+              i18n.t(
+                "filesPage.error.folderSyncFailed",
+                "Folder sync failed: {{message}}",
+                { message: formatServerError(err) },
+              ),
+            );
+          }
+        }
+        // Narrowing the ternary into a typed variable so TS keeps the literal
+        // union rather than widening to `string`.
+        const reason: PullResult["reason"] =
+          status && status >= 500 ? "server" : status ? "client" : "network";
+        return { ok: false, reason };
+      }
+
       // Server-wins: cache becomes a verbatim copy of what the server
       // returned. A folder absent from the response was deleted server-side;
       // replaceAll drops it from the cache too.
       try {
-        await folderStorage.replaceAll([]);
+        await folderStorage.replaceAll(remote);
       } catch (cacheErr) {
         // The server response was good; only the local cache write failed.
         // We still consider this an ok pull - render from in-memory state.
         console.warn("[FolderContext] cache replace failed", cacheErr);
       }
       if (mountedRef.current) {
-        setFolders([]);
+        serverSnapshotVersion.current += 1;
+        // Server-wins is for server rows: the other kinds have no server copy.
+        setFolders((prev) => [
+          ...remote,
+          ...prev.filter((f) => folderKind(f) !== "server"),
+        ]);
         setServerReachable(true);
         setError(null);
       }
@@ -341,7 +473,7 @@ export function FolderProvider({ children }: FolderProviderProps) {
   // false for a real signed-in user) rather than the auth `loading` flag, which
   // can stay true for an authenticated session and would otherwise block the
   // pull for legitimate users.
-  const isAnonymous = true;
+  const { user, isAnonymous } = useAuth();
   useEffect(() => {
     // Only pull once we have a confirmed, non-anonymous user. Skipping while
     // `user` is still null avoids a stray 401 in the brief window before an
@@ -349,9 +481,9 @@ export function FolderProvider({ children }: FolderProviderProps) {
     // keeps us out). `isAnonymous` alone isn't enough because it defaults false
     // before the session loads; the auth `loading` flag is unreliable (it can
     // stay true for a valid signed-in session), so we key off the user object.
-    if (!storageBackedByServer || onAuthRoute || isAnonymous) return;
+    if (!storageBackedByServer || onAuthRoute || !user || isAnonymous) return;
     void pullFromServer();
-  }, [pullFromServer, storageBackedByServer, onAuthRoute, isAnonymous]);
+  }, [pullFromServer, storageBackedByServer, onAuthRoute, user, isAnonymous]);
 
   const foldersById = useMemo(() => {
     const map = new Map<FolderId, FolderRecord>();
@@ -364,25 +496,13 @@ export function FolderProvider({ children }: FolderProviderProps) {
   const breadcrumbs = useMemo<FolderBreadcrumbEntry[]>(() => {
     // Root name is a placeholder - consumers should detect
     // `entry.id === ROOT_FOLDER_ID` and substitute their own translated label.
-    const path: FolderBreadcrumbEntry[] = [
+    return [
       { id: ROOT_FOLDER_ID, name: "All files" },
+      ...getFolderChain(currentFolderId, foldersById).map(({ id, name }) => ({
+        id,
+        name,
+      })),
     ];
-    if (currentFolderId === null) return path;
-    const chain: FolderRecord[] = [];
-    let cursor: FolderId | null = currentFolderId;
-    const seen = new Set<FolderId>();
-    while (cursor !== null) {
-      if (seen.has(cursor)) break;
-      seen.add(cursor);
-      const folder = foldersById.get(cursor);
-      if (!folder) break;
-      chain.unshift(folder);
-      cursor = folder.parentFolderId;
-    }
-    for (const folder of chain) {
-      path.push({ id: folder.id, name: folder.name });
-    }
-    return path;
   }, [currentFolderId, foldersById]);
 
   const getChildFolderIds = useCallback(
@@ -483,158 +603,445 @@ export function FolderProvider({ children }: FolderProviderProps) {
     [bumpFolderRevision, folders, handleStaleFolder],
   );
 
-//   const createFolder = useCallback(
-//     async (
-//       name: string,
-//       parentFolderId: FolderId | null = currentFolderId,
-//     ): Promise<FolderRecord> => {
-//       const color = pickFolderColor(name);
-//       // Client-side id makes server idempotency check safe on retry.
-//       const id = createFolderId();
-//       const result = await runFolderMutation(
-//       await folderStorage.upsertFolder(record)
-//       );
-//       // No staleFolderId passed → null branch can't fire; defensive throw.
-//       if (result === null) {
-//         throw new Error("createFolder unexpectedly returned null");
-//       }
-//       return result;
-//     },
-//     [currentFolderId, runFolderMutation],
-//   );
+  /** The kind of an existing folder, or throw — mutations must never guess. */
+  const requireKind = useCallback(
+    (id: FolderId): FolderKind => {
+      const folder = foldersById.get(id);
+      if (!folder) throw new Error(`Unknown folder: ${id}`);
+      return folderKind(folder);
+    },
+    [foldersById],
+  );
 
-//   const renameFolder = useCallback(
-//     async (id: FolderId, name: string) => {
-//       return runFolderMutation(
-//         () => folderSyncService.update(id, { name }),
-//         async (record) => {
-//           setFolders((prev) =>
-//             prev.map((f) => (f.id === record.id ? record : f)),
-//           );
-//           await folderStorage.upsertFolder(record);
-//         },
-//         id,
-//       );
-//     },
-//     [runFolderMutation],
-//   );
+  const createFolder = useCallback(
+    async (
+      name: string,
+      parentFolderId: FolderId | null = currentFolderId,
+      kind?: FolderKind,
+    ): Promise<FolderRecord> => {
+      // A child's kind is its parent's: one subtree, one system of record.
+      const effectiveKind: FolderKind =
+        parentFolderId !== null
+          ? requireKind(parentFolderId)
+          : (kind ?? "server");
+      if (effectiveKind === "local") {
+        // A mount's subfolder is a directory: make it on disk, present it as a
+        // listing would. Mount roots come from the picker, never here.
+        const parent = parentFolderId ? foldersById.get(parentFolderId) : null;
+        if (!parent?.directory) {
+          throw new Error(
+            i18n.t(
+              "filesPage.error.createOutsideMount",
+              "Cannot create a folder outside a mounted directory",
+            ),
+          );
+        }
+        const path = await makeDiskDirectory(parent.directory, name);
+        if (path === null) {
+          throw new Error(
+            i18n.t(
+              "filesPage.error.diskFoldersUnsupported",
+              "This build cannot create folders on disk",
+            ),
+          );
+        }
+        const record = diskSubfolderRecord(path, name, parent.id);
+        if (mountedRef.current) {
+          setDiskSubfolders((prev) => {
+            const next = new Map(prev);
+            const siblings = (next.get(parent.id) ?? []).filter(
+              (f) => f.id !== record.id,
+            );
+            next.set(parent.id, [...siblings, record]);
+            return next;
+          });
+          setError(null);
+        }
+        bumpFolderRevision();
+        return record;
+      }
+      if (effectiveKind === "virtual") {
+        const record = await virtualFolderStorage.createFolder(
+          name,
+          parentFolderId,
+        );
+        if (mountedRef.current) {
+          setFolders((prev) => [...prev, record]);
+          setError(null);
+        }
+        bumpFolderRevision();
+        return record;
+      }
+      const color = pickFolderColor(name);
+      // Client-side id makes server idempotency check safe on retry.
+      const id = createFolderId();
+      const result = await runFolderMutation(
+        () =>
+          folderSyncService.create({
+            id,
+            name,
+            parentFolderId,
+            color,
+          }),
+        async (record) => {
+          setFolders((prev) => [
+            ...prev.filter((f) => f.id !== record.id),
+            record,
+          ]);
+          await folderStorage.upsertFolder(record);
+        },
+      );
+      // No staleFolderId passed → null branch can't fire; defensive throw.
+      if (result === null) {
+        throw new Error("createFolder unexpectedly returned null");
+      }
+      return result;
+    },
+    [
+      currentFolderId,
+      requireKind,
+      storageBackedByServer,
+      bumpFolderRevision,
+      runFolderMutation,
+    ],
+  );
 
-//   const moveFolder = useCallback(
-//     async (id: FolderId, newParentId: FolderId | null) => {
-//       return runFolderMutation(
-//         () =>
-//           folderSyncService.update(id, {
-//             reparent: true,
-//             parentFolderId: newParentId,
-//           }),
-//         async (record) => {
-//           setFolders((prev) =>
-//             prev.map((f) => (f.id === record.id ? record : f)),
-//           );
-//           await folderStorage.upsertFolder(record);
-//         },
-//         id,
-//       );
-//     },
-//     [runFolderMutation],
-//   );
+  /** Apply a mutated non-server record to state; the store already has it. */
+  const applyOwnedRecord = useCallback(
+    (record: FolderRecord | null): FolderRecord | null => {
+      if (record !== null && mountedRef.current) {
+        setFolders((prev) =>
+          prev.map((f) => (f.id === record.id ? record : f)),
+        );
+        setError(null);
+      }
+      bumpFolderRevision();
+      return record;
+    },
+    [bumpFolderRevision],
+  );
 
-//   const updateFolderAppearance = useCallback(
-//     async (
-//       id: FolderId,
-//       appearance: { color?: string; icon?: string | null },
-//     ) => {
-//       return runFolderMutation(
-//         () =>
-//           folderSyncService.update(id, {
-//             color: appearance.color,
-//             icon: appearance.icon,
-//           }),
-//         async (record) => {
-//           setFolders((prev) =>
-//             prev.map((f) => (f.id === record.id ? record : f)),
-//           );
-//           await folderStorage.upsertFolder(record);
-//         },
-//         id,
-//       );
-//     },
-//     [runFolderMutation],
-//   );
+  const renameFolder = useCallback(
+    async (id: FolderId, name: string) => {
+      const kind = requireKind(id);
+      if (kind === "local") {
+        throw new Error("A local folder takes its name from its directory");
+      }
+      if (kind === "virtual") {
+        return applyOwnedRecord(
+          await virtualFolderStorage.updateFolder(id, { name }),
+        );
+      }
+      return runFolderMutation(
+        () => folderSyncService.update(id, { name }),
+        async (record) => {
+          setFolders((prev) =>
+            prev.map((f) => (f.id === record.id ? record : f)),
+          );
+          await folderStorage.upsertFolder(record);
+        },
+        id,
+      );
+    },
+    [applyOwnedRecord, requireKind, runFolderMutation],
+  );
 
-//   const deleteFolder = useCallback(
-//     async (id: FolderId): Promise<FolderId[]> => {
-//       // Custom path (not runFolderMutation) because we have two best-effort
-//       // cleanups to coordinate, and need to reset currentFolderId BEFORE the
-//       // cleanups so the user isn't stranded inside a tombstone if the cache
-//       // write fails.
-//       let removed: FolderId[];
-//       try {
-//         removed = await folderSyncService.delete(id);
-//       } catch (err) {
-//         if (errorStatus(err) === 404) {
-//           // Already gone; treat as success. Return [id]; pull is authoritative.
-//           handleStaleFolder(id, folders);
-//           return [id];
-//         }
-//         if (mountedRef.current) {
-//           setServerReachable(reachabilityFromError(err));
-//           setError(formatServerError(err));
-//         }
-//         throw err;
-//       }
-//       const removedSet = new Set(removed);
-//       if (mountedRef.current) {
-//         setServerReachable(true);
-//         setError(null);
-//         setFolders((prev) => prev.filter((f) => !removedSet.has(f.id)));
-//         // Reset if EITHER the current folder OR any ancestor was deleted.
-//         // Walking by parentFolderId catches the "user is browsing /a/b/c and
-//         // we just deleted /a" case where the exact-id check would leave the
-//         // UI pointing at /c which no longer exists.
-//         if (
-//           currentFolderId &&
-//           shouldStrandedReset(currentFolderId, removedSet, folders)
-//         ) {
-//           setCurrentFolderId(ROOT_FOLDER_ID);
-//         }
-//       }
-//       bumpFolderRevision();
-//       // Belt-and-braces local cleanup; either failure shouldn't undo the
-//       // server delete or block the second cleanup.
-//       const [cacheResult, filesResult] = await Promise.allSettled([
-//         folderStorage.removeFolders(removed),
-//         clearFolderForFiles(removed),
-//       ]);
-//       if (cacheResult.status === "rejected") {
-//         console.warn(
-//           "[FolderContext] folder cache cleanup failed after server delete",
-//           cacheResult.reason,
-//         );
-//       }
-//       if (filesResult.status === "rejected") {
-//         console.warn(
-//           "[FolderContext] file folderId cleanup failed after server delete",
-//           filesResult.reason,
-//         );
-//         if (mountedRef.current) {
-//           setError(
-//             "Folder was deleted, but some files couldn't be detached locally. Refresh to fix.",
-//           );
-//         }
-//       }
-//       return removed;
-//     },
-//     [
-//       bumpFolderRevision,
-//       clearFolderForFiles,
-//       currentFolderId,
-//       folders,
-//       handleStaleFolder,
-//     ],
-//   );
+  const moveFolder = useCallback(
+    async (id: FolderId, newParentId: FolderId | null) => {
+      const kind = requireKind(id);
+      if (newParentId !== null && requireKind(newParentId) !== kind) {
+        throw new Error(
+          i18n.t(
+            "filesPage.error.moveAcrossKinds",
+            "Folders can only move within their own kind",
+          ),
+        );
+      }
+      if (kind === "local") {
+        throw new Error(
+          i18n.t(
+            "filesPage.error.moveLocalFolder",
+            "A local folder sits where its directory sits",
+          ),
+        );
+      }
+      if (kind === "virtual") {
+        return applyOwnedRecord(
+          await virtualFolderStorage.moveFolder(id, newParentId),
+        );
+      }
+      return runFolderMutation(
+        () =>
+          folderSyncService.update(id, {
+            reparent: true,
+            parentFolderId: newParentId,
+          }),
+        async (record) => {
+          setFolders((prev) =>
+            prev.map((f) => (f.id === record.id ? record : f)),
+          );
+          await folderStorage.upsertFolder(record);
+        },
+        id,
+      );
+    },
+    [applyOwnedRecord, requireKind, runFolderMutation],
+  );
 
-  const value = useMemo(
+  const updateFolderAppearance = useCallback(
+    async (
+      id: FolderId,
+      appearance: { color?: string; icon?: string | null },
+    ) => {
+      const kind = requireKind(id);
+      if (kind === "local") {
+        throw new Error(
+          i18n.t(
+            "filesPage.error.recolourLocalFolder",
+            "Local folders cannot be recoloured yet",
+          ),
+        );
+      }
+      if (kind === "virtual") {
+        // Only the fields the picker sent: it sends one key per interaction, and the
+        // store's spread persists an explicit undefined, so passing both would erase
+        // the one the user did not touch. icon: null clears the icon, deliberately.
+        const updates: { color?: string; icon?: string } = {};
+        if (appearance.color !== undefined) updates.color = appearance.color;
+        if (appearance.icon !== undefined) {
+          updates.icon = appearance.icon ?? undefined;
+        }
+        return applyOwnedRecord(
+          await virtualFolderStorage.updateFolder(id, updates),
+        );
+      }
+      return runFolderMutation(
+        () =>
+          folderSyncService.update(id, {
+            color: appearance.color,
+            icon: appearance.icon,
+          }),
+        async (record) => {
+          setFolders((prev) =>
+            prev.map((f) => (f.id === record.id ? record : f)),
+          );
+          await folderStorage.upsertFolder(record);
+        },
+        id,
+      );
+    },
+    [applyOwnedRecord, requireKind, runFolderMutation],
+  );
+
+  const deleteFolder = useCallback(
+    async (id: FolderId): Promise<FolderId[]> => {
+      const kind = requireKind(id);
+      if (kind === "local") {
+        if (isDiskFolderId(id)) {
+          throw new Error(
+            i18n.t(
+              "filesPage.error.removeDiskSubfolder",
+              "Subfolders of a mounted directory are removed on disk",
+            ),
+          );
+        }
+        // Removes the record and nothing else; the directory is the user's.
+        await localFolderStorage.removeFolder(id);
+        if (mountedRef.current) {
+          setError(null);
+          setFolders((prev) => prev.filter((f) => f.id !== id));
+          if (currentFolderId === id) {
+            setCurrentFolderId(ROOT_FOLDER_ID);
+          }
+        }
+        bumpFolderRevision();
+        return [id];
+      }
+      if (kind === "virtual") {
+        // Same shape as the server path: subtree delete, strand-reset, detach files.
+        const removed = await virtualFolderStorage.deleteFolder(id);
+        const removedSet = new Set(removed);
+        if (mountedRef.current) {
+          setError(null);
+          setFolders((prev) => prev.filter((f) => !removedSet.has(f.id)));
+          if (
+            currentFolderId &&
+            shouldStrandedReset(currentFolderId, removedSet, folders)
+          ) {
+            setCurrentFolderId(ROOT_FOLDER_ID);
+          }
+        }
+        bumpFolderRevision();
+        await clearFolderForFiles(removed).catch((e) =>
+          console.warn("[FolderContext] virtual folder file cleanup", e),
+        );
+        return removed;
+      }
+      // Custom path (not runFolderMutation) because we have two best-effort
+      // cleanups to coordinate, and need to reset currentFolderId BEFORE the
+      // cleanups so the user isn't stranded inside a tombstone if the cache
+      // write fails.
+      let removed: FolderId[];
+      try {
+        removed = await folderSyncService.delete(id);
+      } catch (err) {
+        if (errorStatus(err) === 404) {
+          // Already gone; treat as success. Return [id]; pull is authoritative.
+          handleStaleFolder(id, folders);
+          return [id];
+        }
+        if (mountedRef.current) {
+          setServerReachable(reachabilityFromError(err));
+          setError(formatServerError(err));
+        }
+        throw err;
+      }
+      const removedSet = new Set(removed);
+      if (mountedRef.current) {
+        setServerReachable(true);
+        setError(null);
+        setFolders((prev) => prev.filter((f) => !removedSet.has(f.id)));
+        // Reset if EITHER the current folder OR any ancestor was deleted.
+        // Walking by parentFolderId catches the "user is browsing /a/b/c and
+        // we just deleted /a" case where the exact-id check would leave the
+        // UI pointing at /c which no longer exists.
+        if (
+          currentFolderId &&
+          shouldStrandedReset(currentFolderId, removedSet, folders)
+        ) {
+          setCurrentFolderId(ROOT_FOLDER_ID);
+        }
+      }
+      bumpFolderRevision();
+      // Belt-and-braces local cleanup; either failure shouldn't undo the
+      // server delete or block the second cleanup.
+      const [cacheResult, filesResult] = await Promise.allSettled([
+        folderStorage.removeFolders(removed),
+        clearFolderForFiles(removed),
+      ]);
+      if (cacheResult.status === "rejected") {
+        console.warn(
+          "[FolderContext] folder cache cleanup failed after server delete",
+          cacheResult.reason,
+        );
+      }
+      if (filesResult.status === "rejected") {
+        console.warn(
+          "[FolderContext] file folderId cleanup failed after server delete",
+          filesResult.reason,
+        );
+        if (mountedRef.current) {
+          setError(
+            i18n.t(
+              "filesPage.error.folderDetachFailed",
+              "Folder was deleted, but some files couldn't be detached locally. Refresh to fix.",
+            ),
+          );
+        }
+      }
+      return removed;
+    },
+    [
+      bumpFolderRevision,
+      clearFolderForFiles,
+      currentFolderId,
+      folders,
+      handleStaleFolder,
+      requireKind,
+    ],
+  );
+
+  const mountLocalFolder = useCallback(
+    async (directory: string, name: string): Promise<FolderRecord> => {
+      const record = await localFolderStorage.mountDirectory(directory, name);
+      if (mountedRef.current) {
+        setError(null);
+        // Idempotent mount can hand back a record that's already listed.
+        setFolders((prev) =>
+          prev.some((f) => f.id === record.id) ? prev : [...prev, record],
+        );
+      }
+      bumpFolderRevision();
+      return record;
+    },
+    [bumpFolderRevision],
+  );
+
+  const registerDiskSubfolders = useCallback(
+    (parentId: FolderId, records: FolderRecord[]) => {
+      setDiskSubfolders((prev) => {
+        const before = prev.get(parentId) ?? [];
+        const same =
+          before.length === records.length &&
+          before.every(
+            (f, i) => f.id === records[i]?.id && f.name === records[i]?.name,
+          );
+        if (same) return prev;
+        const next = new Map(prev);
+        next.set(parentId, records);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const resolveDiskFolder = useCallback(
+    (id: FolderId): boolean => {
+      const path = diskFolderPath(id);
+      if (path === null) return false;
+      const pathKey = directoryKey(path);
+      // The deepest mount containing the path: nested mounts give a shorter chain.
+      let mount: FolderRecord | null = null;
+      let mountKeyLength = -1;
+      for (const folder of storedFolders) {
+        if (folderKind(folder) !== "local" || !folder.directory) continue;
+        const key = directoryKey(folder.directory);
+        const prefix = key.endsWith("/") ? key : `${key}/`;
+        if (pathKey.startsWith(prefix) && key.length > mountKeyLength) {
+          mount = folder;
+          mountKeyLength = key.length;
+        }
+      }
+      if (!mount?.directory) return false;
+      // Rebuild every level between the mount and the path, each as a child
+      // of the one above, so breadcrumbs and the tree have the whole chain.
+      const sep = path.includes("\\") ? "\\" : "/";
+      const mountDir = mount.directory.replace(/[\\/]+$/, "");
+      const rest = path
+        .slice(mountDir.length)
+        .split(/[\\/]+/)
+        .filter(Boolean);
+      const additions: Array<[FolderId, FolderRecord]> = [];
+      let parentId: FolderId = mount.id;
+      let current = mountDir;
+      for (const segment of rest) {
+        current = `${current}${sep}${segment}`;
+        const record = diskSubfolderRecord(current, segment, parentId);
+        additions.push([parentId, record]);
+        parentId = record.id;
+      }
+      // The rebuilt chain has to end at the id asked for: a path that normalises to
+      // a different one registers nothing the caller can find, leaving it to ask
+      // again on every folder change.
+      if (parentId !== id) return false;
+      setDiskSubfolders((prev) => {
+        let next: typeof prev | null = null;
+        for (const [parent, record] of additions) {
+          const siblings = (next ?? prev).get(parent) ?? [];
+          if (siblings.some((f) => f.id === record.id)) continue;
+          next = next ?? new Map(prev);
+          next.set(parent, [...siblings, record]);
+        }
+        // Unchanged has to mean unchanged: a fresh Map rebuilds `folders`, which
+        // re-runs the effects that resolve a path - straight back into here.
+        return next ?? prev;
+      });
+      return true;
+    },
+    [storedFolders],
+  );
+
+  const value = useMemo<FolderContextValue>(
     () => ({
       folders,
       foldersById,
@@ -648,9 +1055,17 @@ export function FolderProvider({ children }: FolderProviderProps) {
       breadcrumbs,
       refresh,
       pullFromServer,
+      createFolder,
+      mountLocalFolder,
+      registerDiskSubfolders,
+      resolveDiskFolder,
+      renameFolder,
+      moveFolder,
+      updateFolderAppearance,
+      deleteFolder,
       getChildFolderIds,
       isDescendant,
-    }as any),
+    }),
     [
       folders,
       foldersById,
@@ -662,6 +1077,14 @@ export function FolderProvider({ children }: FolderProviderProps) {
       breadcrumbs,
       refresh,
       pullFromServer,
+      createFolder,
+      mountLocalFolder,
+      registerDiskSubfolders,
+      resolveDiskFolder,
+      renameFolder,
+      moveFolder,
+      updateFolderAppearance,
+      deleteFolder,
       getChildFolderIds,
       isDescendant,
     ],
@@ -681,6 +1104,6 @@ export function useFolders(): FolderContextValue {
 }
 
 /** Optional version - returns null when used outside the provider. */
-// export function useOptionalFolders(): FolderContextValue | null {
-//   return useContext(FolderContext);
-// }
+export function useOptionalFolders(): FolderContextValue | null {
+  return useContext(FolderContext);
+}

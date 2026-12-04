@@ -1,9 +1,9 @@
 import {
   BaseParametersHook,
   useBaseParameters,
-} from "@app/hooks/tools/shared/useBaseParameters";
-import type { CompareMode } from "@app/types/compare";
-import type { FileId } from "@app/types/file";
+} from "@editor/hooks/tools/shared/useBaseParameters";
+import type { CompareMode } from "@editor/types/compare";
+import type { FileId } from "@editor/types/file";
 
 export const DEFAULT_PIXEL_DPI = 150;
 export const DEFAULT_PIXEL_THRESHOLD = 0.1;
@@ -26,15 +26,20 @@ export const defaultParameters: CompareParameters = {
 
 export type CompareParametersHook = BaseParametersHook<CompareParameters>;
 
+/** Whether these parameters are complete enough to run. Shared by the tool's settings hook
+ * and its operationConfig, so the editor and the pipeline builder agree. */
+export function validateCompareParameters(params: CompareParameters): boolean {
+  return Boolean(
+    params.baseFileId &&
+    params.comparisonFileId &&
+    params.baseFileId !== params.comparisonFileId,
+  );
+}
+
 export const useCompareParameters = (): CompareParametersHook => {
   return useBaseParameters({
     defaultParameters,
     endpointName: "compare",
-    validateFn: (params) =>
-      Boolean(
-        params.baseFileId &&
-        params.comparisonFileId &&
-        params.baseFileId !== params.comparisonFileId,
-      ),
+    validateFn: validateCompareParameters,
   });
 };

@@ -1,11 +1,15 @@
 import { Stack, Text, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { CertSignParameters } from "@app/hooks/tools/certSign/useCertSignParameters";
-import FileUploadButton from "@app/components/shared/FileUploadButton";
+import { CertSignParameters } from "@editor/hooks/tools/certSign/useCertSignParameters";
+import FileUploadButton from "@editor/components/shared/FileUploadButton";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface CertificateFilesSettingsProps {
   parameters: CertSignParameters;
-  onParameterChange: (key: keyof CertSignParameters, value: any) => void;
+  onParameterChange: <K extends keyof CertSignParameters>(
+    key: K,
+    value: CertSignParameters[K],
+  ) => void;
   disabled?: boolean;
 }
 
@@ -92,6 +96,7 @@ const CertificateFilesSettings = ({
           (parameters.certType === "PFX" && parameters.p12File) ||
           (parameters.certType === "JKS" && parameters.jksFile)) && (
           <TextInput
+            className={privateContentClassName}
             label={t("certSign.password", "Certificate Password")}
             placeholder={t(
               "certSign.passwordOptional",

@@ -1,4 +1,4 @@
-import { downloadFromUrl } from "@app/services/downloadService";
+import { downloadFromUrl } from "@editor/services/downloadService";
 
 export type ShowJsTokenType = "kw" | "str" | "num" | "com" | "plain";
 export type ShowJsToken = { type: ShowJsTokenType; text: string };
@@ -186,7 +186,7 @@ export function tokenizeToLines(
     }
 
     if (isStringDelimiter) {
-      startString(ch as '"' | "'" | "`");
+      startString(ch);
       continue;
     }
 
@@ -312,7 +312,7 @@ export function computeBlocks(
       continue;
     }
     if (isStringDelimiter) {
-      startString(ch as '"' | "'" | "`");
+      startString(ch);
       continue;
     }
     if (isOpenBrace) {

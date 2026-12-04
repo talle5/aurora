@@ -1,14 +1,15 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Card, Divider, Group, Stack, Text } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import { BookmarkNode } from "@app/utils/editTableOfContents";
-import ErrorNotification from "@app/components/tools/shared/ErrorNotification";
-import ResultsPreview from "@app/components/tools/shared/ResultsPreview";
-import BookmarkEditor from "@app/components/tools/editTableOfContents/BookmarkEditor";
-import { useFileActionTerminology } from "@app/hooks/useFileActionTerminology";
-import { downloadFromUrl } from "@app/services/downloadService";
+import { Button } from "@editor/ui/Button";
+import { Icon } from "@editor/ui/Icon";
+import { BookmarkNode } from "@editor/utils/editTableOfContents";
+import ErrorNotification from "@editor/components/tools/shared/ErrorNotification";
+import ResultsPreview from "@editor/components/tools/shared/ResultsPreview";
+import BookmarkEditor from "@editor/components/tools/editTableOfContents/BookmarkEditor";
+import { useFileActionTerminology } from "@editor/hooks/useFileActionTerminology";
+import { downloadFromUrl } from "@editor/services/downloadService";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 export interface EditTableOfContentsWorkbenchViewData {
   bookmarks: BookmarkNode[];
@@ -100,7 +101,7 @@ const EditTableOfContentsWorkbenchView = ({
         width: "100%",
         height: "100%",
         overflowY: "auto",
-        background: "var(--bg-raised)",
+        background: "var(--c-surface-raised)",
       }}
     >
       <Stack gap="xl" maw={1200} mx="auto">
@@ -121,8 +122,8 @@ const EditTableOfContentsWorkbenchView = ({
           radius="md"
           p="xl"
           style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-default)",
+            backgroundColor: "var(--c-surface)",
+            borderColor: "var(--c-border)",
             boxShadow: "var(--shadow-md)",
           }}
         >
@@ -131,7 +132,13 @@ const EditTableOfContentsWorkbenchView = ({
               <Text fw={600}>
                 {t("editTableOfContents.editor.heading", "Bookmark editor")}
               </Text>
-              <Text size="sm" c="dimmed">
+              <Text
+                size="sm"
+                c="dimmed"
+                className={
+                  selectedFileName ? privateContentClassName : undefined
+                }
+              >
                 {selectedFileName
                   ? t("editTableOfContents.actions.selectedFile", {
                       file: selectedFileName,
@@ -150,7 +157,7 @@ const EditTableOfContentsWorkbenchView = ({
             <Divider />
             <Group justify="flex-end">
               <Button
-                leftSection={<LocalIcon icon="menu-book-rounded" />}
+                leftSection={<Icon name="book-open" size="1em" />}
                 onClick={onExecute}
                 disabled={isExecuteDisabled}
                 loading={isExecuting}
@@ -167,8 +174,8 @@ const EditTableOfContentsWorkbenchView = ({
             radius="md"
             p="xl"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-default)",
+              backgroundColor: "var(--c-surface)",
+              borderColor: "var(--c-border)",
               boxShadow: "var(--shadow-md)",
             }}
           >
@@ -201,7 +208,7 @@ const EditTableOfContentsWorkbenchView = ({
               <Group justify="flex-end" gap="sm">
                 {downloadUrl && (
                   <Button
-                    leftSection={<LocalIcon icon="download-rounded" />}
+                    leftSection={<Icon name="download" size="1em" />}
                     onClick={() =>
                       downloadFromUrl(
                         downloadUrl,
@@ -214,7 +221,7 @@ const EditTableOfContentsWorkbenchView = ({
                 )}
                 <Button
                   variant="secondary"
-                  leftSection={<LocalIcon icon="rotate-left" />}
+                  leftSection={<Icon name="rotate-ccw" size="1em" />}
                   onClick={onUndo}
                   disabled={isExecuting}
                 >

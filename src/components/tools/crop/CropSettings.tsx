@@ -1,29 +1,25 @@
-import { useMemo, useState, useEffect } from "react";
-import {
-  Stack,
-  Text,
-  Box,
-  Group,
-  Center,
-  Alert,
-  Checkbox,
-} from "@mantine/core";
-import { ActionIcon } from "@app/ui/ActionIcon";
+import { useState, useEffect } from "react";
+import { Stack, Text, Box, Group, Center, Checkbox } from "@mantine/core";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 import { useTranslation } from "react-i18next";
-import RestartAltIcon from "@mui/icons-material/RestartAlt";
-import { CropParametersHook } from "@app/hooks/tools/crop/useCropParameters";
-import { useAllFiles } from "@app/contexts/FileContext";
-import CropAreaSelector from "@app/components/tools/crop/CropAreaSelector";
-import CropCoordinateInputs from "@app/components/tools/crop/CropCoordinateInputs";
-import { DEFAULT_CROP_AREA } from "@app/constants/cropConstants";
-import { PAGE_SIZES } from "@app/constants/pageSizeConstants";
+import { Icon } from "@editor/ui/Icon";
+import { CropParametersHook } from "@editor/hooks/tools/crop/useCropParameters";
+import {
+  useViewScopedFiles,
+  useViewScopedFileStubs,
+} from "@editor/hooks/tools/shared/useViewScopedFiles";
+import CropAreaSelector from "@editor/components/tools/crop/CropAreaSelector";
+import CropCoordinateInputs from "@editor/components/tools/crop/CropCoordinateInputs";
+import CropPageSelection from "@editor/components/tools/crop/CropPageSelection";
+import { DEFAULT_CROP_AREA } from "@editor/constants/cropConstants";
+import { PAGE_SIZES } from "@editor/constants/pageSizeConstants";
 import {
   calculatePDFBounds,
   PDFBounds,
   Rectangle,
-} from "@app/utils/cropCoordinates";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import DocumentThumbnail from "@app/components/shared/filePreview/DocumentThumbnail";
+} from "@editor/utils/cropCoordinates";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import DocumentThumbnail from "@editor/components/shared/filePreview/DocumentThumbnail";
 
 interface CropSettingsProps {
   parameters: CropParametersHook;
@@ -34,31 +30,19 @@ const CONTAINER_SIZE = 250; // Fit within actual pane width
 
 const CropSettings = ({ parameters, disabled = false }: CropSettingsProps) => {
   const { t } = useTranslation();
-  const { files, fileStubs } = useAllFiles();
+  // Preview and measure the document the crop will actually apply to, so both
+  // follow the viewer when the user switches files with the tool open.
+  const [selectedStub = null] = useViewScopedFileStubs();
+  const [selectedFile = null] = useViewScopedFiles();
 
-  // Get the first file for preview
-  const selectedStub = useMemo(() => {
-    return fileStubs.length > 0 ? fileStubs[0] : null;
-  }, [fileStubs]);
-
-  // Get the first file for PDF processing
-  const selectedFile = useMemo(() => {
-    return files.length > 0 ? files[0] : null;
-  }, [files]);
-
-  // Get thumbnail for the selected file
-  const [thumbnail, setThumbnail] = useState<string | null>(null);
   const [pdfBounds, setPdfBounds] = useState<PDFBounds | null>(null);
 
   useEffect(() => {
     const loadPDFDimensions = async () => {
       if (!selectedStub || !selectedFile) {
         setPdfBounds(null);
-        setThumbnail(null);
         return;
       }
-
-      setThumbnail(selectedStub.thumbnailUrl || null);
 
       try {
         // Get PDF dimensions from the actual file
@@ -170,11 +154,16 @@ const CropSettings = ({ parameters, disabled = false }: CropSettingsProps) => {
     );
   }
 
-  const isCropValid = parameters.isCropAreaValid(pdfBounds);
   const isFullCrop = parameters.isFullPDFCrop(pdfBounds);
 
   return (
     <Stack gap="md" data-tour="crop-settings">
+      <CropPageSelection
+        value={parameters.parameters.pageNumbers}
+        onChange={(value) => parameters.updateParameter("pageNumbers", value)}
+        disabled={disabled}
+      />
+
       {/* Auto-Crop Checkbox */}
       <Checkbox
         label={t("crop.autoCrop", "Auto-crop whitespace")}
@@ -199,7 +188,7 @@ const CropSettings = ({ parameters, disabled = false }: CropSettingsProps) => {
               title={t("crop.reset", "Reset to full PDF")}
               aria-label={t("crop.reset", "Reset to full PDF")}
             >
-              <RestartAltIcon style={{ fontSize: "1rem" }} />
+              <Icon name="rotate-ccw" size={"1rem"} />
             </ActionIcon>
           </Group>
 
@@ -223,7 +212,7 @@ const CropSettings = ({ parameters, disabled = false }: CropSettingsProps) => {
               >
                 <DocumentThumbnail
                   file={selectedStub}
-                  thumbnail={thumbnail}
+                  thumbnail={selectedStub?.thumbnailUrl ?? null}
                   style={{
                     width: pdfBounds.thumbnailWidth,
                     height: pdfBounds.thumbnailHeight,
@@ -247,18 +236,6 @@ const CropSettings = ({ parameters, disabled = false }: CropSettingsProps) => {
           pdfBounds={pdfBounds}
           showAutomationInfo={false}
         />
-      )}
-
-      {/* Validation Alert - Only show when autoCrop is false */}
-      {!parameters.parameters.autoCrop && !isCropValid && (
-        <Alert color="red" variant="light">
-          <Text size="xs">
-            {t(
-              "crop.error.invalidArea",
-              "Crop area extends beyond PDF boundaries",
-            )}
-          </Text>
-        </Alert>
       )}
     </Stack>
   );

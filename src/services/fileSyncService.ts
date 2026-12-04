@@ -4,16 +4,21 @@
  * IDB caches them so the grid renders instantly while the server call is in
  * flight and so local-only files survive offline.
  */
-import { fileStorage } from "@app/services/fileStorage";
-import { alert } from "@app/components/toast";
-import { StirlingFileStub, StirlingFile } from "@app/types/fileContext";
-import { FileId } from "@app/types/fileContext";
-import { FolderId, parseFolderId } from "@app/types/folder";
+
+import apiClient from "@editor/services/apiClient";
+import { fileStorage } from "@editor/services/fileStorage";
+import { alert } from "@editor/components/toast";
+import i18n from "i18next";
+import { StirlingFileStub, StirlingFile } from "@editor/types/fileContext";
+import { FileId } from "@editor/types/fileContext";
+import { FolderId, parseFolderId } from "@editor/types/folder";
+import { virtualFolderStorage } from "@editor/services/virtualFolderStorage";
+import { importShareBundle } from "@editor/services/shareBundleImportService";
 import {
   isZipBundle,
   loadShareBundleEntries,
   parseContentDispositionFilename,
-} from "@app/services/shareBundleUtils";
+} from "@editor/services/shareBundleUtils";
 
 /**
  * Trust-boundary parser for folderId values coming back from the server.
@@ -117,6 +122,15 @@ export async function reconcileServerFiles(
   }
 
   let combinedStubs: StirlingFileStub[];
+  // Virtual folders are browser-owned, so a stub sitting in one must keep its
+  // membership through the reconcile — the server's folderId (always null for them) is
+  // not an opinion about it.
+  const virtualFolderIds = new Set<FolderId>(
+    await virtualFolderStorage
+      .getAllFolders()
+      .then((folders) => folders.map((folder) => folder.id))
+      .catch(() => []),
+  );
   const localRemoteIds = new Set(
     localStubs
       .map((s) => s.remoteStorageId)
@@ -124,7 +138,13 @@ export async function reconcileServerFiles(
   );
 
   try {
-    const response = {} as any;
+    const response = await apiClient.get<StoredFileResponse[]>(
+      "/api/v1/storage/files",
+      {
+        suppressErrorToast: true,
+        skipAuthRedirect: true,
+      },
+    );
     const serverFiles = Array.isArray(response.data) ? response.data : [];
     const serverMap = new Map<number, StoredFileResponse>();
     for (const file of serverFiles) {
@@ -194,7 +214,12 @@ export async function reconcileServerFiles(
         // Server is authoritative for cloud-stored files. Don't fall back to
         // stub.folderId on null - that would resurrect a stale folder pointer
         // after the server SET_NULL'd it (e.g. owner deleted the folder).
-        folderId: safeParseFolderId(serverFile.folderId),
+        // EXCEPT when the stub sits in a browser-owned (virtual) folder: the
+        // server has never heard of that folder, so its null says nothing
+        // about the membership and must not eject the file from it.
+        folderId: virtualFolderIds.has((stub.folderId ?? "") as FolderId)
+          ? stub.folderId
+          : safeParseFolderId(serverFile.folderId),
       };
     });
 
@@ -214,6 +239,7 @@ export async function reconcileServerFiles(
       const lastModified = Number.isFinite(updatedAtMs)
         ? updatedAtMs
         : Date.now();
+      const createdAtMs = file.createdAt ? Date.parse(file.createdAt) : NaN;
       const id = `server-${file.id}` as FileId;
       serverStubs.push({
         id,
@@ -221,7 +247,7 @@ export async function reconcileServerFiles(
         type: file.contentType || "application/octet-stream",
         size: file.sizeBytes ?? 0,
         lastModified,
-        createdAt: lastModified,
+        createdAt: Number.isFinite(createdAtMs) ? createdAtMs : lastModified,
         isLeaf: true,
         originalFileId: id,
         versionNumber: 1,
@@ -256,9 +282,18 @@ export async function reconcileServerFiles(
       alertType: "warning",
       title:
         status === 401
-          ? "Sign-in required to load cloud files"
-          : "Could not reach the cloud library",
-      body: "Showing only files cached in this browser. Refresh to retry once the connection is back.",
+          ? i18n.t(
+              "fileSync.pullFailed.signInTitle",
+              "Sign-in required to load cloud files",
+            )
+          : i18n.t(
+              "fileSync.pullFailed.unreachableTitle",
+              "Could not reach the cloud library",
+            ),
+      body: i18n.t(
+        "fileSync.pullFailed.body",
+        "Showing only files cached in this browser. Refresh to retry once the connection is back.",
+      ),
       expandable: false,
       durationMs: 5000,
     });
@@ -269,19 +304,118 @@ export async function reconcileServerFiles(
     return combinedStubs;
   }
 
+  try {
+    const response = await apiClient.get<AccessedShareLinkResponse[]>(
+      "/api/v1/storage/share-links/accessed",
+      { suppressErrorToast: true, skipAuthRedirect: true },
+    );
+    const sharedLinks = Array.isArray(response.data) ? response.data : [];
+    const allowed = new Set(
+      sharedLinks
+        .map((l) => l.shareToken)
+        .filter((t): t is string => Boolean(t)),
+    );
+    const writes: Array<Promise<boolean>> = [];
+    combinedStubs = combinedStubs.map((stub) => {
+      if (
+        stub.remoteSharedViaLink &&
+        stub.remoteShareToken &&
+        !allowed.has(stub.remoteShareToken)
+      ) {
+        writes.push(
+          fileStorage.updateFileMetadata(stub.id, {
+            remoteStorageId: undefined,
+            remoteStorageUpdatedAt: undefined,
+            remoteOwnerUsername: undefined,
+            remoteOwnedByCurrentUser: undefined,
+            remoteSharedViaLink: false,
+            remoteHasShareLinks: undefined,
+            remoteShareToken: undefined,
+          }),
+        );
+        return {
+          ...stub,
+          remoteStorageId: undefined,
+          remoteStorageUpdatedAt: undefined,
+          remoteOwnerUsername: undefined,
+          remoteOwnedByCurrentUser: undefined,
+          remoteSharedViaLink: false,
+          remoteHasShareLinks: undefined,
+          remoteShareToken: undefined,
+        };
+      }
+      return stub;
+    });
+    if (writes.length > 0) {
+      // Fire-and-forget; the in-memory list is the user-visible source.
+      void Promise.all(writes).catch(() => {});
+    }
+
+    // Synthesize ephemeral shared-{token} stubs for share-links the user has
+    // accessed but doesn't have cached locally yet. Materialize on demand.
+    const existingShareTokens = new Set(
+      combinedStubs
+        .map((stub) => stub.remoteShareToken)
+        .filter((token): token is string => Boolean(token)),
+    );
+    const sharedStubs: StirlingFileStub[] = [];
+    for (const link of sharedLinks) {
+      if (!link || !link.shareToken) continue;
+      if (existingShareTokens.has(link.shareToken)) continue;
+      const accessedMs = link.lastAccessedAt
+        ? new Date(link.lastAccessedAt).getTime()
+        : link.createdAt
+          ? new Date(link.createdAt).getTime()
+          : Date.now();
+      const lastModified = Number.isFinite(accessedMs)
+        ? accessedMs
+        : Date.now();
+      const name = normalizeServerFileName(link.fileName || "shared-file");
+      const id = `shared-${link.shareToken}` as FileId;
+      sharedStubs.push({
+        id,
+        name,
+        type: "application/octet-stream",
+        size: 0,
+        lastModified,
+        createdAt: lastModified,
+        isLeaf: true,
+        originalFileId: id,
+        versionNumber: 1,
+        toolHistory: [],
+        quickKey: `${name}|0|${lastModified}`,
+        remoteStorageId: link.fileId ?? undefined,
+        remoteStorageUpdatedAt: lastModified,
+        remoteOwnerUsername: link.owner ?? undefined,
+        remoteOwnedByCurrentUser: false,
+        remoteSharedViaLink: true,
+        remoteHasShareLinks: false,
+        remoteShareToken: link.shareToken,
+      });
+    }
+    combinedStubs = [...combinedStubs, ...sharedStubs];
+  } catch (err) {
+    console.warn("[fileSyncService] failed to pull share-links", err);
+  }
+
   return combinedStubs;
 }
 
 /**
  * Download bytes for any server-only stubs (id starts with "server-") and
- * ingest them into IDB. Returns a stub list where the server-only entries
- * are replaced with proper local stubs that point to the freshly-cached
- * IDB rows. Local stubs are passed through untouched.
+ * ingest them into IDB. Returns local stubs for every current file produced
+ * by the inputs, plus the number of source stubs that materialized. Local
+ * stubs are passed through untouched.
  *
  * Pass `addFiles` (from FileContext.addFilesWithOptions) and
  * `updateStub` (from FileContext.updateStirlingFileStub) so this util
  * stays React-free; the caller provides the wiring.
  */
+export interface MaterializedServerStubsResult {
+  stubs: StirlingFileStub[];
+  successfulSourceCount: number;
+}
+
 export async function materializeServerStubs(
   stubs: StirlingFileStub[],
   helpers: {
@@ -297,8 +431,9 @@ export async function materializeServerStubs(
     ) => Promise<StirlingFile[]>;
     updateStub: (id: FileId, updates: Partial<StirlingFileStub>) => void;
   },
-): Promise<StirlingFileStub[]> {
+): Promise<MaterializedServerStubsResult> {
   const out: StirlingFileStub[] = [];
+  let successfulSourceCount = 0;
   // Collect per-stub failures so we can surface ONE summarized toast at the
   // end instead of N popups (or worse, silently dropping files from the grid
   // with zero user signal as the previous code did).
@@ -314,24 +449,168 @@ export async function materializeServerStubs(
       typeof stub.remoteShareToken === "string";
     if (!isServerStub && !isSharedStub) {
       out.push(stub);
+      successfulSourceCount += 1;
       continue;
+    }
+    try {
+      const downloadUrl = isSharedStub
+        ? `/api/v1/storage/share-links/${stub.remoteShareToken}`
+        : `/api/v1/storage/files/${stub.remoteStorageId}/download`;
+      const response = await apiClient.get(downloadUrl, {
+        responseType: "blob",
+        suppressErrorToast: true,
+        skipAuthRedirect: true,
+      });
+      const rawHeaders = (response.headers ?? {}) as Record<string, unknown> & {
+        get?: (name: string) => string | null;
+      };
+      const readHeader = (name: string): string => {
+        if (typeof rawHeaders.get === "function") {
+          return rawHeaders.get(name) ?? "";
+        }
+        const lower = rawHeaders[name];
+        const upper =
+          rawHeaders[
+            name.replace(/(^|-)([a-z])/g, (_, p1, p2) => p1 + p2.toUpperCase())
+          ];
+        return (
+          (typeof lower === "string" && lower) ||
+          (typeof upper === "string" && upper) ||
+          ""
+        );
+      };
+      const contentType = readHeader("content-type");
+      const disposition = readHeader("content-disposition");
+      const filename =
+        parseContentDispositionFilename(disposition) || stub.name;
+      const blob = response.data as Blob;
+
+      // Server bundle: extract latest file(s) inside.
+      const bundle = isZipBundle(contentType, filename)
+        ? await loadShareBundleEntries(blob).catch(() => null)
+        : null;
+      const remoteUpdates = {
+        // The ingest above made a new local file, which starts in no folder. Without
+        // carrying membership across, materialising a file to open it moves it to the
+        // library root - the copy is the file as far as the library is concerned.
+        folderId: stub.folderId ?? null,
+        remoteStorageId: stub.remoteStorageId,
+        remoteStorageUpdatedAt: stub.remoteStorageUpdatedAt,
+        remoteOwnerUsername: stub.remoteOwnerUsername,
+        remoteOwnedByCurrentUser: stub.remoteOwnedByCurrentUser,
+        remoteAccessRole: stub.remoteAccessRole,
+        remoteSharedViaLink: isSharedStub ? true : false,
+        remoteHasShareLinks: stub.remoteHasShareLinks,
+        remoteShareToken: isSharedStub ? stub.remoteShareToken : undefined,
+      };
+
+      if (bundle) {
+        const currentFiles = await importShareBundle(
+          bundle,
+          {
+            addFiles: (files) =>
+              helpers.addFiles(files, {
+                selectFiles: false,
+                autoUnzip: false,
+                skipAutoUnzip: true,
+                allowDuplicates: true,
+                skipUploadTracking: true,
+              }),
+            updateStub: helpers.updateStub,
+          },
+          remoteUpdates,
+        );
+        if (currentFiles.length === 0) continue;
+        for (const { file, updates } of currentFiles) {
+          out.push({
+            ...stub,
+            id: file.fileId,
+            name: file.name,
+            type: file.type,
+            size: file.size,
+            lastModified: file.lastModified,
+            quickKey: file.quickKey,
+            ...updates,
+          });
+        }
+      } else {
+        const ingested = await helpers.addFiles(
+          [new File([blob], filename, { type: contentType || blob.type })],
+          {
+            selectFiles: false,
+            autoUnzip: false,
+            skipAutoUnzip: true,
+            allowDuplicates: true,
+            skipUploadTracking: true,
+          },
+        );
+        if (ingested.length === 0) continue;
+        const primary = ingested[ingested.length - 1];
+        const newId = primary.fileId;
+        helpers.updateStub(newId, remoteUpdates);
+        await fileStorage.updateFileMetadata(newId, remoteUpdates);
+        out.push({
+          ...stub,
+          ...remoteUpdates,
+          id: newId,
+          name: primary.name,
+          type: primary.type,
+          size: primary.size,
+          lastModified: primary.lastModified,
+          quickKey: primary.quickKey,
+          originalFileId: newId,
+        });
+      }
+      successfulSourceCount += 1;
+    } catch (err) {
+      console.warn("[fileSyncService] failed to materialize server stub", err);
+      const status = (err as { response?: { status?: number } })?.response
+        ?.status;
+      failed.push({ name: stub.name, status });
     }
   }
   if (failed.length > 0) {
     // Single summarized toast - far less noisy than per-stub alerts but
     // still surfaces what would otherwise be a silent drop from the grid.
-    const first = failed[0]!;
-    const bodyText =
-      failed.length === 1
-        ? `Couldn't open "${first.name}"${first.status ? ` (HTTP ${first.status})` : ""}.`
-        : `Couldn't open ${failed.length} files including "${first.name}".`;
+    const first = failed[0];
+    let bodyText: string;
+    if (failed.length > 1) {
+      bodyText = i18n.t(
+        "fileSync.openFailed.multiple",
+        `Couldn't open {{count}} files including "{{name}}".`,
+        {
+          count: failed.length,
+          name: first.name,
+          defaultValue_one: `Couldn't open {{count}} file including "{{name}}".`,
+        },
+      );
+    } else if (first.status) {
+      bodyText = i18n.t(
+        "fileSync.openFailed.singleWithStatus",
+        `Couldn't open "{{name}}" (HTTP {{status}}).`,
+        {
+          name: first.name,
+          status: first.status,
+        },
+      );
+    } else {
+      bodyText = i18n.t(
+        "fileSync.openFailed.single",
+        `Couldn't open "{{name}}".`,
+        { name: first.name },
+      );
+    }
     alert({
       alertType: "warning",
-      title: "Some files couldn't be opened",
+      title: i18n.t(
+        "fileSync.openFailed.title",
+        "Some files couldn't be opened",
+      ),
       body: bodyText,
+      privateBody: true,
       expandable: false,
       durationMs: 5000,
     });
   }
-  return out;
+  return { stubs: out, successfulSourceCount };
 }

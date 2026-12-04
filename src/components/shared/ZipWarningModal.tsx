@@ -1,10 +1,9 @@
 import { Modal, Text, Group, Stack } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
-import CancelIcon from "@mui/icons-material/Cancel";
+import { Icon } from "@editor/ui/Icon";
 import { CSSProperties } from "react";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface ZipWarningModalProps {
   opened: boolean;
@@ -14,11 +13,12 @@ interface ZipWarningModalProps {
   zipFileName: string;
 }
 
+const WARNING_ICON_SIZE = 36;
+
 const WARNING_ICON_STYLE: CSSProperties = {
-  fontSize: 36,
   display: "block",
   margin: "0 auto 8px",
-  color: "var(--mantine-color-blue-6)",
+  color: "var(--c-accent-text)",
 };
 
 const ZipWarningModal = ({
@@ -41,8 +41,12 @@ const ZipWarningModal = ({
       closeOnEscape={true}
     >
       <Stack ta="center" p="md" gap="sm">
-        <WarningAmberIcon style={WARNING_ICON_STYLE} />
-        <Text size="md" fw={300}>
+        <Icon
+          name="triangle-alert"
+          size={WARNING_ICON_SIZE}
+          style={WARNING_ICON_STYLE}
+        />
+        <Text size="md" fw={300} className={privateContentClassName}>
           {zipFileName}
         </Text>
         <Text size="lg" fw={500}>
@@ -59,7 +63,7 @@ const ZipWarningModal = ({
           variant="secondary"
           accent="neutral"
           onClick={onCancel}
-          leftSection={<CancelIcon fontSize="small" />}
+          leftSection={<Icon name="circle-x" size={20} />}
           style={{
             width: "10rem",
           }}
@@ -68,7 +72,7 @@ const ZipWarningModal = ({
         </Button>
         <Button
           onClick={onConfirm}
-          leftSection={<CheckCircleOutlineIcon fontSize="small" />}
+          leftSection={<Icon name="circle-check" size={20} />}
           style={{
             width: "10rem",
           }}
@@ -83,7 +87,7 @@ const ZipWarningModal = ({
           variant="secondary"
           accent="neutral"
           onClick={onCancel}
-          leftSection={<CancelIcon fontSize="small" />}
+          leftSection={<Icon name="circle-x" size={20} />}
           style={{
             width: "10rem",
           }}
@@ -92,7 +96,7 @@ const ZipWarningModal = ({
         </Button>
         <Button
           onClick={onConfirm}
-          leftSection={<CheckCircleOutlineIcon fontSize="small" />}
+          leftSection={<Icon name="circle-check" size={20} />}
           style={{
             width: "10rem",
           }}

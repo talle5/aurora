@@ -1,36 +1,49 @@
-import { useMemo, useState, useEffect, useCallback } from "react";
+import {
+  useMemo,
+  useState,
+  useEffect,
+  useCallback,
+  type ComponentProps,
+} from "react";
 import { Slider, Popover, Select } from "@mantine/core";
-import { ActionIcon } from "@app/ui/ActionIcon";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 import { useTranslation } from "react-i18next";
-import { supportedLanguages } from "@app/i18n";
-import { useViewer } from "@app/contexts/ViewerContext";
+import { supportedLanguages } from "@editor/i18n";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { useViewerPageTool } from "@editor/contexts/viewer/ViewerPageTool";
 import {
   useWorkbenchBarButtons,
   WorkbenchBarButtonWithAction,
-} from "@app/hooks/useWorkbenchBarButtons";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import { Tooltip } from "@app/components/shared/Tooltip";
-import { SearchInterface } from "@app/components/viewer/SearchInterface";
-import ViewerAnnotationControls from "@app/components/viewer/ViewerAnnotationControls";
-import { useSidebarContext } from "@app/contexts/SidebarContext";
-import { useWorkbenchBarTooltipSide } from "@app/hooks/useWorkbenchBarTooltipSide";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
+} from "@editor/hooks/useWorkbenchBarButtons";
+import { Icon } from "@editor/ui/Icon";
+import { Tooltip } from "@editor/components/shared/Tooltip";
+import { SearchInterface } from "@editor/components/viewer/SearchInterface";
+import ViewerAnnotationControls from "@editor/components/viewer/ViewerAnnotationControls";
+import { useSidebarContext } from "@editor/contexts/SidebarContext";
+import { useWorkbenchBarTooltipSide } from "@editor/hooks/useWorkbenchBarTooltipSide";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
 import {
   useNavigationState,
   useNavigationGuard,
-} from "@app/contexts/NavigationContext";
-import { stripBasePath, withBasePath } from "@app/constants/app";
-import { useRedaction, useRedactionMode } from "@app/contexts/RedactionContext";
-import TextFieldsIcon from "@mui/icons-material/TextFields";
-import StraightenIcon from "@mui/icons-material/Straighten";
-import LayersIcon from "@mui/icons-material/Layers";
-import VolumeUpIcon from "@mui/icons-material/VolumeUp";
-import StopIcon from "@mui/icons-material/Stop";
-import { useViewerReadAloud } from "@app/components/viewer/useViewerReadAloud";
+} from "@editor/contexts/NavigationContext";
+import {
+  useRedaction,
+  useRedactionMode,
+} from "@editor/contexts/RedactionContext";
+import { useViewerReadAloud } from "@editor/components/viewer/useViewerReadAloud";
+import { RulerScaleSettingsButton } from "@editor/components/viewer/RulerScaleSettingsButton";
+import type { MeasureScale } from "@editor/utils/measurementTypes";
+import type { StirlingFile } from "@editor/types/fileContext";
 
 export function useViewerWorkbenchBarButtons(
   isRulerActive?: boolean,
   setIsRulerActive?: (v: boolean) => void,
+  customScale?: MeasureScale | null,
+  setCustomScale?: (scale: MeasureScale | null) => void,
+  isScaleCalibrationActive?: boolean,
+  startScaleCalibration?: () => void,
+  cancelScaleCalibration?: () => void,
+  displayedFile?: StirlingFile | File | null,
 ) {
   const { t, i18n } = useTranslation();
   const viewer = useViewer();
@@ -51,8 +64,15 @@ export function useViewerWorkbenchBarButtons(
     sidebarRefs,
     12,
   );
-  const { handleToolSelect, handleToolSelectForced, handleBackToTools } =
-    useToolWorkflow();
+  const {
+    handleToolSelect,
+    handleToolSelectForced,
+    handleBackToTools,
+    clearToolSelection,
+    setLeftPanelView,
+    setReaderMode,
+    toolRegistry,
+  } = useToolWorkflow();
   const { selectedTool } = useNavigationState();
   const { requestNavigation } = useNavigationGuard();
   const { redactionsApplied, activeType: redactionActiveType } = useRedaction();
@@ -66,7 +86,7 @@ export function useViewerWorkbenchBarButtons(
     handleReadAloud,
     handleSpeechRateChange,
     handleSpeechLanguageChange,
-  } = useViewerReadAloud(i18n.language || "en-US");
+  } = useViewerReadAloud(i18n.language || "en-US", displayedFile);
 
   useEffect(() => {
     return registerImmediatePanUpdate((newIsPanning) => {
@@ -74,32 +94,10 @@ export function useViewerWorkbenchBarButtons(
     });
   }, [registerImmediatePanUpdate]);
 
-  const isAnnotationsPath = useCallback(() => {
-    const cleanPath = stripBasePath(window.location.pathname).toLowerCase();
-    return cleanPath === "/annotations" || cleanPath.endsWith("/annotations");
-  }, []);
+  // The tool the URL resolves to is the single source of truth: a separate
+  // mirror drifts the moment the address changes without a popstate.
+  const isAnnotationsActive = selectedTool === "annotate";
 
-  const [isAnnotationsActive, setIsAnnotationsActive] = useState<boolean>(() =>
-    isAnnotationsPath(),
-  );
-
-  useEffect(() => {
-    if (selectedTool === "annotate") {
-      setIsAnnotationsActive(true);
-    } else if (selectedTool) {
-      setIsAnnotationsActive(false);
-    } else {
-      setIsAnnotationsActive(isAnnotationsPath());
-    }
-  }, [selectedTool, isAnnotationsPath]);
-
-  useEffect(() => {
-    const handlePopState = () => setIsAnnotationsActive(isAnnotationsPath());
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [isAnnotationsPath]);
-
-  const searchLabel = t("workbenchBar.search", "Search PDF");
   const panLabel = t("workbenchBar.panMode", "Pan Mode");
   const applyRedactionsLabel = t(
     "workbenchBar.applyRedactionsFirst",
@@ -108,7 +106,10 @@ export function useViewerWorkbenchBarButtons(
   const rotateLeftLabel = t("workbenchBar.rotateLeft", "Rotate Left");
   const rotateRightLabel = t("workbenchBar.rotateRight", "Rotate Right");
   const sidebarLabel = t("workbenchBar.toggleSidebar", "Toggle Sidebar");
-  const bookmarkLabel = t("workbenchBar.toggleBookmarks", "Toggle Bookmarks");
+  const bookmarkLabel = t(
+    "workbenchBar.toggleBookmarks",
+    "Bookmarks (Table of Contents)",
+  );
   const attachmentLabel = t(
     "workbenchBar.toggleAttachments",
     "Toggle Attachments",
@@ -116,12 +117,73 @@ export function useViewerWorkbenchBarButtons(
   const layersLabel = t("workbenchBar.toggleLayers", "Toggle Layers");
   const commentsLabel = t("workbenchBar.toggleComments", "Comments");
   const annotationsLabel = t("workbenchBar.annotations", "Annotations");
-  const formFillLabel = t("workbenchBar.formFill", "Fill Form");
+  const exitAnnotationsLabel = t(
+    "workbenchBar.exitAnnotations",
+    "Exit annotation mode",
+  );
+  const formFillLabel = t("workbenchBar.formFill", "Form Editor");
+  const editTextLabel = t("workbenchBar.editText", "Edit Text");
   const rulerLabel = t("workbenchBar.ruler", "Ruler / Measure");
+  const rulerSettingsLabel = t("workbenchBar.rulerSettings", "Scale Settings");
   const readAloudLabel = t("workbenchBar.readAloud", "Read Aloud");
   const readAloudSpeedLabel = t("workbenchBar.readAloudSpeed", "Speed");
 
   const isFormFillActive = (selectedTool as string) === "formFill";
+  const isTextEditActive = selectedTool === "pdfTextEditor";
+  const pageTool = useViewerPageTool();
+  const pageToolActive = pageTool != null;
+  // While a page tool with its own find is open, the search button opens that.
+  const searchLabel = pageTool?.onToggleFind
+    ? t("workbenchBar.findReplace", "Find & replace")
+    : t("workbenchBar.search", "Search PDF");
+
+  // The text editor owns the pages while it is open, so a viewer tool that
+  // works on them closes it first, behind the unsaved-edits prompt. Leaving
+  // without a second guard: the prompt has already settled the edits.
+  const leaveTextEditThen = useCallback(
+    (action: () => void) => {
+      if (!isTextEditActive) {
+        action();
+        return;
+      }
+      requestNavigation(() => {
+        setLeftPanelView("toolPicker");
+        setReaderMode(false);
+        clearToolSelection();
+        action();
+      });
+    },
+    [
+      isTextEditActive,
+      requestNavigation,
+      setLeftPanelView,
+      setReaderMode,
+      clearToolSelection,
+    ],
+  );
+
+  const handleStartScaleCalibration = useCallback(() => {
+    startScaleCalibration?.();
+    setIsRulerActive?.(true);
+    if (isPanning) {
+      viewer.panActions.disablePan();
+    }
+  }, [isPanning, setIsRulerActive, startScaleCalibration, viewer.panActions]);
+
+  const handleCancelScaleCalibration = useCallback(() => {
+    cancelScaleCalibration?.();
+  }, [cancelScaleCalibration]);
+
+  const handleApplyRulerScale = useCallback(
+    (scale: MeasureScale) => {
+      setCustomScale?.(scale);
+    },
+    [setCustomScale],
+  );
+
+  const handleResetRulerScale = useCallback(() => {
+    setCustomScale?.(null);
+  }, [setCustomScale]);
 
   // Filter languages based on available voices
   const filteredLanguages = useMemo(
@@ -152,49 +214,56 @@ export function useViewerWorkbenchBarButtons(
         section: "top" as const,
         order: 10,
         render: ({ disabled }) => (
-          <Tooltip
-            content={searchLabel}
+          <Popover
             position={tooltipPosition}
-            offset={12}
-            arrow
-            portalTarget={document.body}
+            withArrow
+            shadow="md"
+            offset={8}
+            opened={isSearchInterfaceVisible}
+            onClose={viewer.searchInterfaceActions.close}
           >
-            <Popover
-              position={tooltipPosition}
-              withArrow
-              shadow="md"
-              offset={8}
-              opened={isSearchInterfaceVisible}
-              onClose={viewer.searchInterfaceActions.close}
-            >
-              <Popover.Target>
-                <div style={{ display: "inline-flex" }}>
+            <Popover.Target>
+              <div style={{ display: "inline-flex" }}>
+                {/* Inside the Popover: Tooltip binds by cloning, and Popover passes no ref on. */}
+                <Tooltip
+                  content={searchLabel}
+                  position={tooltipPosition}
+                  offset={12}
+                  arrow
+                  portalTarget={document.body}
+                >
                   <ActionIcon
                     variant="tertiary"
                     className="workbench-bar-action-icon"
                     disabled={disabled}
                     aria-label={searchLabel}
-                    onClick={viewer.searchInterfaceActions.toggle}
+                    onClick={() =>
+                      pageTool?.onToggleFind
+                        ? pageTool.onToggleFind()
+                        : leaveTextEditThen(
+                            viewer.searchInterfaceActions.toggle,
+                          )
+                    }
                   >
-                    <LocalIcon icon="search" width="1rem" height="1rem" />
+                    <Icon name="file-search" size="1.25rem" />
                   </ActionIcon>
-                </div>
-              </Popover.Target>
-              <Popover.Dropdown>
-                <div style={{ minWidth: "20rem" }}>
-                  <SearchInterface
-                    visible={isSearchInterfaceVisible}
-                    onClose={viewer.searchInterfaceActions.close}
-                  />
-                </div>
-              </Popover.Dropdown>
-            </Popover>
-          </Tooltip>
+                </Tooltip>
+              </div>
+            </Popover.Target>
+            <Popover.Dropdown>
+              <div style={{ minWidth: "20rem" }}>
+                <SearchInterface
+                  visible={isSearchInterfaceVisible}
+                  onClose={viewer.searchInterfaceActions.close}
+                />
+              </div>
+            </Popover.Dropdown>
+          </Popover>
         ),
       },
       {
         id: "viewer-pan-mode",
-        icon: <LocalIcon icon="pan-tool-rounded" width="1rem" height="1rem" />,
+        icon: <Icon name="hand" size="1rem" />,
         tooltip:
           !isPanning && pendingCount > 0 && redactionActiveType !== null
             ? applyRedactionsLabel
@@ -208,57 +277,82 @@ export function useViewerWorkbenchBarButtons(
         active: isPanning,
         disabled:
           !isPanning && pendingCount > 0 && redactionActiveType !== null,
-        onClick: () => {
-          viewer.panActions.togglePan();
-          setIsPanning((prev) => {
-            const next = !prev;
-            if (next && isRulerActive) setIsRulerActive?.(false);
-            return next;
-          });
-        },
+        onClick: () =>
+          leaveTextEditThen(() => {
+            viewer.panActions.togglePan();
+            if (!isPanning && isRulerActive) setIsRulerActive?.(false);
+          }),
       },
       {
         id: "viewer-ruler",
-        icon: <StraightenIcon sx={{ fontSize: "1rem" }} />,
+        icon: <Icon name="ruler" size={"1rem"} />,
         tooltip: rulerLabel,
         ariaLabel: rulerLabel,
         section: "top" as const,
         order: 25,
         active: Boolean(isRulerActive),
-        onClick: () => {
-          const next = !isRulerActive;
-          setIsRulerActive?.(next);
-          if (next && isPanning) {
-            viewer.panActions.disablePan();
-            setIsPanning(false);
-          }
-        },
+        onClick: () =>
+          leaveTextEditThen(() => {
+            const next = !isRulerActive;
+            setIsRulerActive?.(next);
+            if (next && isPanning) {
+              viewer.panActions.disablePan();
+            }
+          }),
       },
+      // Ruler scale settings button - only visible when ruler is active
+      ...(isRulerActive
+        ? [
+            {
+              id: "viewer-ruler-settings",
+              icon: <Icon name="settings" size={"1.5rem"} />,
+              tooltip: rulerSettingsLabel,
+              ariaLabel: rulerSettingsLabel,
+              section: "top" as const,
+              order: 25.5,
+              render: ({ disabled }: { disabled?: boolean }) => (
+                <RulerScaleSettingsButton
+                  disabled={disabled}
+                  label={rulerSettingsLabel}
+                  tooltipPosition={tooltipPosition}
+                  currentScale={customScale}
+                  onApplyScale={handleApplyRulerScale}
+                  onResetScale={handleResetRulerScale}
+                  onStartCalibration={handleStartScaleCalibration}
+                  onCancelCalibration={handleCancelScaleCalibration}
+                  isCalibrationActive={isScaleCalibrationActive}
+                />
+              ),
+            },
+          ]
+        : []),
       {
         id: "viewer-rotate-left",
-        icon: <LocalIcon icon="rotate-left" width="1rem" height="1rem" />,
+        icon: <Icon name="rotate-ccw" size="1rem" />,
         tooltip: rotateLeftLabel,
         ariaLabel: rotateLeftLabel,
         section: "top" as const,
         order: 30,
+        disabled: pageToolActive,
         onClick: () => {
           viewer.rotationActions.rotateBackward();
         },
       },
       {
         id: "viewer-rotate-right",
-        icon: <LocalIcon icon="rotate-right" width="1rem" height="1rem" />,
+        icon: <Icon name="rotate-cw" size="1rem" />,
         tooltip: rotateRightLabel,
         ariaLabel: rotateRightLabel,
         section: "top" as const,
         order: 40,
+        disabled: pageToolActive,
         onClick: () => {
           viewer.rotationActions.rotateForward();
         },
       },
       {
         id: "viewer-toggle-sidebar",
-        icon: <LocalIcon icon="view-list" width="1rem" height="1rem" />,
+        icon: <Icon name="rows-2" size="1rem" />,
         tooltip: sidebarLabel,
         ariaLabel: sidebarLabel,
         section: "top" as const,
@@ -270,13 +364,7 @@ export function useViewerWorkbenchBarButtons(
       },
       {
         id: "viewer-toggle-bookmarks",
-        icon: (
-          <LocalIcon
-            icon="bookmark-add-rounded"
-            width="1.25rem"
-            height="1.25rem"
-          />
-        ),
+        icon: <Icon name="bookmark-plus" size="1.25rem" />,
         tooltip: bookmarkLabel,
         ariaLabel: bookmarkLabel,
         section: "top" as const,
@@ -288,13 +376,7 @@ export function useViewerWorkbenchBarButtons(
       },
       {
         id: "viewer-toggle-attachments",
-        icon: (
-          <LocalIcon
-            icon="attachment-rounded"
-            width="1.25rem"
-            height="1.25rem"
-          />
-        ),
+        icon: <Icon name="paperclip" size="1.25rem" />,
         tooltip: attachmentLabel,
         ariaLabel: attachmentLabel,
         section: "top" as const,
@@ -308,7 +390,7 @@ export function useViewerWorkbenchBarButtons(
         ? [
             {
               id: "viewer-toggle-layers",
-              icon: <LayersIcon sx={{ fontSize: "1rem" }} />,
+              icon: <Icon name="layers" size={"1rem"} />,
               tooltip: layersLabel,
               ariaLabel: layersLabel,
               section: "top" as const,
@@ -322,7 +404,7 @@ export function useViewerWorkbenchBarButtons(
         : []),
       {
         id: "viewer-toggle-comments",
-        icon: <LocalIcon icon="comment" width="1rem" height="1rem" />,
+        icon: <Icon name="message-square" size="1rem" />,
         tooltip: commentsLabel,
         ariaLabel: commentsLabel,
         section: "top" as const,
@@ -370,9 +452,9 @@ export function useViewerWorkbenchBarButtons(
                     onClick={handleReadAloud}
                   >
                     {isReadingAloud ? (
-                      <StopIcon sx={{ fontSize: "1rem" }} />
+                      <Icon name="square" size={"1rem"} />
                     ) : (
-                      <VolumeUpIcon sx={{ fontSize: "1rem" }} />
+                      <Icon name="volume-2" size={"1rem"} />
                     )}
                   </ActionIcon>
                 </Tooltip>
@@ -438,7 +520,9 @@ export function useViewerWorkbenchBarButtons(
         active: isAnnotationsActive,
         render: ({ disabled }) => (
           <Tooltip
-            content={annotationsLabel}
+            content={
+              isAnnotationsActive ? exitAnnotationsLabel : annotationsLabel
+            }
             position={tooltipPosition}
             offset={12}
             arrow
@@ -448,33 +532,29 @@ export function useViewerWorkbenchBarButtons(
               variant={isAnnotationsActive ? "primary" : "tertiary"}
               className="workbench-bar-action-icon"
               onClick={() => {
-                if (disabled || isAnnotationsActive) return;
-
-                const hasRedactionChanges =
-                  pendingCount > 0 || redactionsApplied;
-
-                const switchToAnnotations = () => {
-                  const targetPath = withBasePath("/annotations");
-                  if (window.location.pathname !== targetPath) {
-                    window.history.pushState(null, "", targetPath);
-                  }
-                  setIsAnnotationsActive(true);
-                  // Use handleToolSelectForced to bypass the unsaved-changes guard —
-                  // the navigation warning modal already handled that check.
-                  handleToolSelectForced("annotate");
-                };
-
-                if (hasRedactionChanges) {
-                  requestNavigation(switchToAnnotations);
+                if (disabled) return;
+                if (isAnnotationsActive) {
+                  // The tool's own exit path, so pending annotations get the
+                  // same save warning Form Editor has always shown.
+                  handleBackToTools();
+                  return;
+                }
+                if (pendingCount > 0 || redactionsApplied) {
+                  // The redaction warning answers the save question, so the
+                  // forced selection here avoids a second modal.
+                  requestNavigation(() => handleToolSelectForced("annotate"));
                 } else {
-                  switchToAnnotations();
+                  handleToolSelect("annotate");
                 }
               }}
               disabled={disabled}
               aria-pressed={isAnnotationsActive}
-              aria-label={annotationsLabel}
+              aria-label={
+                isAnnotationsActive ? exitAnnotationsLabel : annotationsLabel
+              }
+              data-testid="annotations-toggle"
             >
-              <LocalIcon icon="edit" width="1rem" height="1rem" />
+              <Icon name="pencil" size="1rem" />
             </ActionIcon>
           </Tooltip>
         ),
@@ -494,31 +574,41 @@ export function useViewerWorkbenchBarButtons(
         section: "top" as const,
         order: 62,
         render: ({ disabled }) => (
-          <Tooltip
-            content={formFillLabel}
-            position={tooltipPosition}
-            offset={12}
-            arrow
-            portalTarget={document.body}
-          >
-            <ActionIcon
-              variant={isFormFillActive ? "primary" : "tertiary"}
-              className="workbench-bar-action-icon"
-              onClick={() => {
-                if (disabled) return;
-                if (isFormFillActive) {
-                  handleBackToTools();
-                } else {
-                  handleToolSelect("formFill" as any);
-                }
-              }}
-              disabled={disabled}
-              aria-pressed={isFormFillActive}
-              aria-label={formFillLabel}
-            >
-              <TextFieldsIcon sx={{ fontSize: "1rem" }} />
-            </ActionIcon>
-          </Tooltip>
+          <ToolModeToggle
+            label={formFillLabel}
+            icon="type"
+            active={isFormFillActive}
+            disabled={disabled}
+            tooltipPosition={tooltipPosition}
+            onToggle={() =>
+              isFormFillActive
+                ? handleBackToTools()
+                : handleToolSelect("formFill")
+            }
+          />
+        ),
+      },
+      {
+        id: "viewer-edit-text",
+        tooltip: editTextLabel,
+        ariaLabel: editTextLabel,
+        section: "top" as const,
+        order: 63,
+        render: ({ disabled }) => (
+          <ToolModeToggle
+            label={editTextLabel}
+            icon="square-pen"
+            active={isTextEditActive}
+            disabled={disabled}
+            tooltipPosition={tooltipPosition}
+            onToggle={() =>
+              isTextEditActive
+                ? handleBackToTools()
+                : handleToolSelect("pdfTextEditor")
+            }
+            onIntent={() => void toolRegistry.pdfTextEditor?.preload?.()}
+            testId="viewer-edit-text"
+          />
         ),
       },
     ];
@@ -546,15 +636,33 @@ export function useViewerWorkbenchBarButtons(
     layersLabel,
     tooltipPosition,
     annotationsLabel,
+    exitAnnotationsLabel,
     isAnnotationsActive,
     handleToolSelect,
+    handleToolSelectForced,
+    handleBackToTools,
+    requestNavigation,
+    redactionsApplied,
     pendingCount,
     redactionActiveType,
     formFillLabel,
     isFormFillActive,
+    editTextLabel,
+    isTextEditActive,
+    toolRegistry,
+    pageTool,
+    pageToolActive,
+    leaveTextEditThen,
     rulerLabel,
+    rulerSettingsLabel,
     isRulerActive,
     setIsRulerActive,
+    handleStartScaleCalibration,
+    handleCancelScaleCalibration,
+    handleApplyRulerScale,
+    handleResetRulerScale,
+    customScale,
+    isScaleCalibrationActive,
     readAloudLabel,
     readAloudSpeedLabel,
     isReadingAloud,
@@ -570,4 +678,52 @@ export function useViewerWorkbenchBarButtons(
   ]);
 
   useWorkbenchBarButtons(viewerButtons);
+}
+
+/** A bar button that enters a tool which works on the viewer's pages, or leaves it. */
+function ToolModeToggle({
+  label,
+  icon,
+  active,
+  disabled,
+  tooltipPosition,
+  onToggle,
+  onIntent,
+  testId,
+}: {
+  label: string;
+  icon: ComponentProps<typeof Icon>["name"];
+  active: boolean;
+  disabled?: boolean;
+  tooltipPosition: ComponentProps<typeof Tooltip>["position"];
+  onToggle: () => void;
+  /** The pointer or focus arrived: a click may follow, so start loading the tool. */
+  onIntent?: () => void;
+  testId?: string;
+}) {
+  return (
+    <Tooltip
+      content={label}
+      position={tooltipPosition}
+      offset={12}
+      arrow
+      portalTarget={document.body}
+    >
+      <ActionIcon
+        variant={active ? "primary" : "tertiary"}
+        className="workbench-bar-action-icon"
+        onClick={() => {
+          if (!disabled) onToggle();
+        }}
+        onPointerEnter={onIntent}
+        onFocus={onIntent}
+        disabled={disabled}
+        aria-pressed={active}
+        aria-label={label}
+        data-testid={testId}
+      >
+        <Icon name={icon} size="1rem" />
+      </ActionIcon>
+    </Tooltip>
+  );
 }

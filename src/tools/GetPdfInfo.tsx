@@ -1,28 +1,27 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
-import LinkIcon from "@mui/icons-material/Link";
+import { Icon } from "@editor/ui/Icon";
 import { Stack, Divider, Text } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { createToolFlow } from "@app/components/tools/shared/createToolFlow";
-import { useBaseTool } from "@app/hooks/tools/shared/useBaseTool";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
+import { Button } from "@editor/ui/Button";
+import { createToolFlow } from "@editor/components/tools/shared/createToolFlow";
+import { useBaseTool } from "@editor/hooks/tools/shared/useBaseTool";
+import { BaseToolProps, ToolComponent } from "@editor/types/tool";
 import {
   useGetPdfInfoParameters,
   defaultParameters,
-} from "@app/hooks/tools/getPdfInfo/useGetPdfInfoParameters";
-import GetPdfInfoResults from "@app/components/tools/getPdfInfo/GetPdfInfoResults";
+} from "@editor/hooks/tools/getPdfInfo/useGetPdfInfoParameters";
+import GetPdfInfoResults from "@editor/components/tools/getPdfInfo/GetPdfInfoResults";
 import {
   useGetPdfInfoOperation,
   GetPdfInfoOperationHook,
-} from "@app/hooks/tools/getPdfInfo/useGetPdfInfoOperation";
-import GetPdfInfoReportView from "@app/components/tools/getPdfInfo/GetPdfInfoReportView";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
+} from "@editor/hooks/tools/getPdfInfo/useGetPdfInfoOperation";
+import GetPdfInfoReportView from "@editor/components/tools/getPdfInfo/GetPdfInfoReportView";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
 import {
   useNavigationActions,
   useNavigationState,
-} from "@app/contexts/NavigationContext";
-import type { PdfInfoReportData } from "@app/types/getPdfInfo";
+} from "@editor/contexts/NavigationContext";
+import type { PdfInfoReportData } from "@editor/types/getPdfInfo";
 
 const CHAPTERS = [
   {
@@ -91,7 +90,7 @@ const GetPdfInfo = (props: BaseToolProps) => {
 
   const REPORT_VIEW_ID = "getPdfInfoReport";
   const REPORT_WORKBENCH_ID = "custom:getPdfInfoReport" as const;
-  const reportIcon = useMemo(() => <PictureAsPdfIcon fontSize="small" />, []);
+  const reportIcon = useMemo(() => <Icon name="file-pdf" size={20} />, []);
 
   const base = useBaseTool(
     "getPdfInfo",
@@ -194,7 +193,7 @@ const GetPdfInfo = (props: BaseToolProps) => {
                   }}
                   style={{ padding: "8px 4px" }}
                   leftSection={
-                    <LinkIcon fontSize="small" style={{ opacity: 0.7 }} />
+                    <Icon name="link" size={20} style={{ opacity: 0.7 }} />
                   }
                 >
                   <Text size="md" c="dimmed">

@@ -1,9 +1,10 @@
+// @vitest-environment node
 import { describe, test, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { parse } from "smol-toml";
 
-const LOCALES_DIR = path.join(__dirname, "../../public/locales");
+const LOCALES_DIR = path.join(__dirname, "../../../../public/locales");
 
 const getLocaleDirectories = () => {
   if (!fs.existsSync(LOCALES_DIR)) {

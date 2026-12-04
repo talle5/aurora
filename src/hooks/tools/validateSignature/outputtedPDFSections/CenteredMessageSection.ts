@@ -1,6 +1,6 @@
-import { PdfiumFont, PdfiumPage, rgb } from "@app/services/pdfiumDocBuilder";
-import { wrapText } from "@app/hooks/tools/validateSignature/utils/pdfText";
-import { colorPalette } from "@app/hooks/tools/validateSignature/utils/pdfPalette";
+import { PdfiumFont, PdfiumPage, rgb } from "@editor/services/pdfiumDocBuilder";
+import { wrapText } from "@editor/services/reportPdf/reportText";
+import { colorPalette } from "@editor/services/reportPdf/reportPalette";
 
 interface DrawCenteredMessageOptions {
   page: PdfiumPage;

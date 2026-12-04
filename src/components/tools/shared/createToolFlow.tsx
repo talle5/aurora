@@ -1,18 +1,21 @@
 import React from "react";
-import { Stack } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
 import {
   createToolSteps,
   ToolStepProvider,
-} from "@app/components/tools/shared/ToolStep";
-import { ScopedOperationButton } from "@app/components/tools/shared/ScopedOperationButton";
-import { ToolOperationHook } from "@app/hooks/tools/shared/useToolOperation";
+} from "@editor/components/tools/shared/ToolStep";
+import { ScopedOperationButton } from "@editor/components/tools/shared/ScopedOperationButton";
+import { ToolOperationHook } from "@editor/hooks/tools/shared/useToolOperation";
 import {
   ToolWorkflowTitle,
   ToolWorkflowTitleProps,
-} from "@app/components/tools/shared/ToolWorkflowTitle";
-import { StirlingFile } from "@app/types/fileContext";
-import type { TooltipTip } from "@app/types/tips";
-import type { ExecuteDisabledReason } from "@app/hooks/tools/shared/toolOperationTypes";
+} from "@editor/components/tools/shared/ToolWorkflowTitle";
+import { StirlingFile } from "@editor/types/fileContext";
+import type { TooltipTip } from "@editor/types/tips";
+import type { ExecuteDisabledReason } from "@editor/hooks/tools/shared/toolOperationTypes";
+import classes from "@editor/components/tools/shared/createToolFlow.module.css";
+import { ToolFileEligibility } from "@editor/contexts/ToolFileEligibilityContext";
+import { PdfProtectionResult } from "@editor/components/tools/shared/PdfProtectionResult";
 
 export interface FilesStepConfig {
   selectedFiles: StirlingFile[];
@@ -68,11 +71,14 @@ export interface ExecuteButtonConfig {
 }
 
 export interface ReviewStepConfig<TParams = unknown> {
+  protectionSummary?: string | null;
   isVisible: boolean;
   operation: ToolOperationHook<TParams>;
   title: string;
   onFileClick?: (file: File) => void;
   onUndo?: () => void;
+  /** Rendered above the results, for an outcome the files alone do not explain. */
+  notice?: React.ReactNode;
   testId?: string;
 }
 
@@ -102,6 +108,13 @@ export function createToolFlow<TParams = unknown>(
 
   return (
     <Stack gap="sm" p="sm">
+      <ToolFileEligibility
+        files={
+          config.files.isVisible === false || config.review.isVisible
+            ? null
+            : config.files.selectedFiles
+        }
+      />
       {/* <Stack gap="sm" p="sm" h="100%" w="100%" style={{ overflow: 'auto' }}> */}
       <ToolStepProvider forceStepNumbers={config.forceStepNumbers}>
         {config.title && <ToolWorkflowTitle {...config.title} />}
@@ -113,6 +126,7 @@ export function createToolFlow<TParams = unknown>(
             isCollapsed: config.files.isCollapsed,
             minFiles: config.files.minFiles,
             onCollapsedClick: config.files.onCollapsedClick,
+            showUnavailableFiles: !config.review.isVisible,
           })}
 
         {/* Middle Steps */}
@@ -140,7 +154,9 @@ export function createToolFlow<TParams = unknown>(
           config.executeButton.isVisible !== false &&
           (() => {
             const eb = config.executeButton;
-            const hasFiles = (config.files.selectedFiles?.length ?? 0) > 0;
+            const hasFiles =
+              (config.files.selectedFiles?.length ?? 0) >=
+              (config.files.minFiles ?? 1);
             // Compute the disabled reason from structured fields; explicit disabledReason wins if set.
             const effectiveDisabledReason: ExecuteDisabledReason =
               eb.disabledReason !== undefined
@@ -152,8 +168,14 @@ export function createToolFlow<TParams = unknown>(
                     : eb.paramsValid === false
                       ? "invalidParams"
                       : null;
+            // Pin the action only while it is the last thing in the flow; with a
+            // review below it, a sticky footer would float over the results.
             return (
-              <>
+              <div
+                className={
+                  config.review.isVisible ? undefined : classes.executeFooter
+                }
+              >
                 <ScopedOperationButton
                   selectedFiles={config.files.selectedFiles ?? []}
                   disableScopeHints={eb.disableScopeHints}
@@ -172,17 +194,30 @@ export function createToolFlow<TParams = unknown>(
                   data-tour="run-button"
                 />
                 {config.belowExecuteButton}
-              </>
+              </div>
             );
           })()}
 
+        {!config.review.isVisible && config.review.operation.errorMessage && (
+          <Text role="alert" size="sm" c="var(--c-danger)">
+            {config.review.operation.errorMessage}
+          </Text>
+        )}
+
         {/* Review Step */}
+        {config.review.isVisible && (
+          <PdfProtectionResult
+            files={config.review.operation.files}
+            summary={config.review.protectionSummary}
+          />
+        )}
         {steps.createReviewStep({
           isVisible: config.review.isVisible,
           operation: config.review.operation,
           title: config.review.title,
           onFileClick: config.review.onFileClick,
           onUndo: config.review.onUndo,
+          notice: config.review.notice,
         })}
       </ToolStepProvider>
     </Stack>

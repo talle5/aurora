@@ -7,17 +7,20 @@ import {
   Popover,
   useMantineTheme,
 } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
-import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
-import { Z_INDEX_AUTOMATE_DROPDOWN } from "@app/styles/zIndex";
+import { Button } from "@editor/ui/Button";
+import { useTranslation } from "react-i18next";
+import { Icon } from "@editor/ui/Icon";
+import { Z_INDEX_AUTOMATE_DROPDOWN } from "@editor/styles/zIndex";
+import { FORMAT_GROUP_LABEL_KEYS } from "@editor/constants/convertConstants";
 
 interface FormatOption {
   value: string;
   label: string;
+  labelKey?: string;
   group: string;
   enabled?: boolean;
   usesCloud?: boolean;
+  needsSignIn?: boolean;
 }
 
 interface GroupedFormatDropdownProps {
@@ -34,7 +37,7 @@ interface GroupedFormatDropdownProps {
 
 const GroupedFormatDropdown = ({
   value,
-  placeholder = "Select an option",
+  placeholder,
   options,
   onChange,
   disabled = false,
@@ -43,8 +46,17 @@ const GroupedFormatDropdown = ({
   withinPortal = true,
   zIndex = Z_INDEX_AUTOMATE_DROPDOWN,
 }: GroupedFormatDropdownProps) => {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("dropdownList.selectOption");
   const [dropdownOpened, setDropdownOpened] = useState(false);
   const theme = useMantineTheme();
+
+  const getOptionLabel = (option: FormatOption) =>
+    option.labelKey ? t(option.labelKey, option.label) : option.label;
+  const getGroupLabel = (group: string) => {
+    const key = FORMAT_GROUP_LABEL_KEYS[group];
+    return key ? t(key, group) : group;
+  };
 
   const groupedOptions = useMemo(() => {
     const groups: Record<string, FormatOption[]> = {};
@@ -60,12 +72,12 @@ const GroupedFormatDropdown = ({
   }, [options]);
 
   const selectedLabel = useMemo(() => {
-    if (!value) return placeholder;
+    if (!value) return resolvedPlaceholder;
     const selected = options.find((opt) => opt.value === value);
     return selected
-      ? `${selected.group} (${selected.label})`
+      ? `${getGroupLabel(selected.group)} (${getOptionLabel(selected)})`
       : value.toUpperCase();
-  }, [value, options, placeholder]);
+  }, [value, options, resolvedPlaceholder, t]);
 
   const handleOptionSelect = (selectedValue: string) => {
     onChange(selectedValue);
@@ -104,7 +116,7 @@ const GroupedFormatDropdown = ({
             cursor: disabled ? "not-allowed" : "pointer",
             width: "100%",
             color: disabled
-              ? "var(--dropdown-trigger-text-disabled)"
+              ? "var(--c-text-subtle)"
               : "var(--dropdown-trigger-text)",
           }}
         >
@@ -112,9 +124,10 @@ const GroupedFormatDropdown = ({
             <Text size="sm" c={value ? undefined : "dimmed"}>
               {selectedLabel}
             </Text>
-            <KeyboardArrowDownIcon
+            <Icon
+              name="chevron-down"
+              size={"1rem"}
               style={{
-                fontSize: "1rem",
                 transform: dropdownOpened ? "rotate(180deg)" : "rotate(0deg)",
                 transition: "transform 0.2s ease",
                 color: "var(--dropdown-trigger-icon)",
@@ -142,7 +155,7 @@ const GroupedFormatDropdown = ({
                 mb="xs"
                 style={{ color: "var(--dropdown-group-label)" }}
               >
-                {groupName}
+                {getGroupLabel(groupName)}
               </Text>
               <Group gap="xs" style={{ flexWrap: "wrap" }}>
                 {groupOptions.map((option) => (
@@ -153,14 +166,23 @@ const GroupedFormatDropdown = ({
                     size="sm"
                     onClick={() => handleOptionSelect(option.value)}
                     disabled={option.enabled === false}
+                    title={
+                      option.needsSignIn
+                        ? t("convert.signInToUse", "Sign in to use")
+                        : undefined
+                    }
                     rightSection={
-                      option.usesCloud ? (
-                        <CloudOutlinedIcon
-                          style={{
-                            fontSize: "0.625rem",
-                            marginLeft: "0.25rem",
-                            opacity: 0.7,
-                          }}
+                      option.needsSignIn ? (
+                        <Icon
+                          name="lock"
+                          size={"0.625rem"}
+                          style={{ marginLeft: "0.25rem", opacity: 0.7 }}
+                        />
+                      ) : option.usesCloud ? (
+                        <Icon
+                          name="cloud"
+                          size={"0.625rem"}
+                          style={{ marginLeft: "0.25rem", opacity: 0.7 }}
                         />
                       ) : undefined
                     }
@@ -172,7 +194,7 @@ const GroupedFormatDropdown = ({
                       position: "relative",
                     }}
                   >
-                    {option.label}
+                    {getOptionLabel(option)}
                   </Button>
                 ))}
               </Group>

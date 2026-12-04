@@ -1,5 +1,5 @@
-import { PageLayoutParameters } from "@app/hooks/tools/pageLayout/usePageLayoutParameters";
-import { computeBoxes } from "@app/components/tools/pageLayout/utils/computeBoxes";
+import { PageLayoutParameters } from "@editor/hooks/tools/pageLayout/usePageLayoutParameters";
+import { computeBoxes } from "@editor/components/tools/pageLayout/utils/computeBoxes";
 
 export default function LayoutPreview({
   parameters,
@@ -17,6 +17,7 @@ export default function LayoutPreview({
   const aspectRatio = sheet.width / sheet.height;
 
   return (
+    // icon-lint-allow: runtime-generated-svg -- page grid is computed from the layout settings
     <svg
       viewBox={`${sheet.x} ${sheet.y} ${sheet.width} ${sheet.height}`}
       preserveAspectRatio="xMidYMid meet"

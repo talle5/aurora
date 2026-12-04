@@ -1,14 +1,14 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import AppsIcon from "@mui/icons-material/AppsRounded";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
+import { Icon } from "@editor/ui/Icon";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
 import {
   useNavigationState,
   useNavigationActions,
-} from "@app/contexts/NavigationContext";
-import { useSidebarNavigation } from "@app/hooks/useSidebarNavigation";
-import { handleUnlessSpecialClick } from "@app/utils/clickHandlers";
-import QuickAccessButton from "@app/components/shared/quickAccessBar/QuickAccessButton";
+} from "@editor/contexts/NavigationContext";
+import { useSidebarNavigation } from "@editor/hooks/useSidebarNavigation";
+import { handleUnlessSpecialClick } from "@editor/utils/clickHandlers";
+import QuickAccessButton from "@editor/components/shared/quickAccessBar/QuickAccessButton";
 
 interface AllToolsNavButtonProps {
   activeButton: string;
@@ -65,7 +65,9 @@ const AllToolsNavButton: React.FC<AllToolsNavButtonProps> = ({
   return (
     <div className="mt-4 mb-2">
       <QuickAccessButton
-        icon={<AppsIcon sx={{ fontSize: isActive ? "1.875rem" : "1.5rem" }} />}
+        icon={
+          <Icon name="layout-grid" size={isActive ? "1.875rem" : "1.5rem"} />
+        }
         label={t("quickAccess.allTools", "Tools")}
         isActive={isActive}
         onClick={handleNavClick}

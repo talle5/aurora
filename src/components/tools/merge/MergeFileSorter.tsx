@@ -1,12 +1,10 @@
 import React, { useState } from "react";
 import { Group, Text, Stack, Select } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 import { useTranslation } from "react-i18next";
-import SortIcon from "@mui/icons-material/Sort";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
-import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
-import { Z_INDEX_AUTOMATE_DROPDOWN } from "@app/styles/zIndex";
+import { Icon } from "@editor/ui/Icon";
+import { Z_INDEX_AUTOMATE_DROPDOWN } from "@editor/styles/zIndex";
 
 interface MergeFileSorterProps {
   onSortFiles: (
@@ -70,7 +68,7 @@ const MergeFileSorter: React.FC<MergeFileSorterProps> = ({
 
           <ActionIcon
             variant="secondary"
-            size="md"
+            size="sm"
             onClick={handleDirectionToggle}
             disabled={disabled}
             title={
@@ -84,14 +82,14 @@ const MergeFileSorter: React.FC<MergeFileSorterProps> = ({
                 : t("merge.sortBy.descending", "Descending")
             }
           >
-            {ascending ? <ArrowUpwardIcon /> : <ArrowDownwardIcon />}
+            {ascending ? <Icon name="arrow-up" /> : <Icon name="arrow-down" />}
           </ActionIcon>
         </Group>
 
         <Button
           variant="secondary"
           size="sm"
-          leftSection={<SortIcon />}
+          leftSection={<Icon name="list-sort-descending" />}
           onClick={handleSort}
           disabled={disabled}
           fullWidth

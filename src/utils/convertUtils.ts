@@ -4,7 +4,7 @@ import {
   EXTENSION_TO_ENDPOINT,
   CONVERSION_MATRIX,
   TO_FORMAT_OPTIONS,
-} from "@app/constants/convertConstants";
+} from "@editor/constants/convertConstants";
 
 /**
  * Resolves the endpoint name for a given conversion
@@ -77,7 +77,7 @@ export const isWebFormat = (extension: string): boolean => {
 
 /**
  * Checks if the given extension is an office format (Word, Excel, PowerPoint, OpenOffice)
- * These formats use LibreOffice for conversion and require individual file processing
+ * These formats require individual file processing
  */
 export const isOfficeFormat = (extension: string): boolean => {
   return [

@@ -1,9 +1,10 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import {
   legacyDerivedFromTool,
   type StoredStirlingFileRecord,
-} from "@app/services/fileStorage";
-import type { FileId } from "@app/types/file";
+} from "@editor/services/fileStorage";
+import type { FileId } from "@editor/types/file";
 
 /**
  * Backfill of `derivedFromTool` for files persisted before the field existed
@@ -26,14 +27,14 @@ function record(
     versionNumber: 1,
     data: new ArrayBuffer(0),
     ...overrides,
-  } as StoredStirlingFileRecord;
+  };
 }
 
 describe("legacyDerivedFromTool — IndexedDB backfill for pre-upgrade files", () => {
   it("flags a legacy versioned edit (has tool history)", () => {
     expect(
       legacyDerivedFromTool(
-        record({ toolHistory: [{ toolId: "compress" as any, timestamp: 0 }] }),
+        record({ toolHistory: [{ toolId: "compress", timestamp: 0 }] }),
       ),
     ).toBe(true);
   });

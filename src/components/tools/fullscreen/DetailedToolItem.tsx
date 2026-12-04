@@ -1,20 +1,20 @@
 import React from "react";
 import { Text, Badge } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import HotkeyDisplay from "@app/components/hotkeys/HotkeyDisplay";
-import FavoriteStar from "@app/components/tools/toolPicker/FavoriteStar";
+import HotkeyDisplay from "@editor/components/hotkeys/HotkeyDisplay";
+import FavoriteStar from "@editor/components/tools/toolPicker/FavoriteStar";
 import {
   ToolRegistryEntry,
   getSubcategoryColor,
-} from "@app/data/toolsTaxonomy";
+} from "@editor/data/toolsTaxonomy";
 import {
   getIconBackground,
   getIconStyle,
   getItemClasses,
   useToolMeta,
-  getDisabledLabel,
-} from "@app/components/tools/fullscreen/shared";
-import { Button } from "@app/ui/Button";
+  resolveDisabledMessage,
+} from "@editor/components/tools/fullscreen/shared";
+import { Button } from "@editor/ui/Button";
 
 interface DetailedToolItemProps {
   id: string;
@@ -52,9 +52,7 @@ const DetailedToolItem: React.FC<DetailedToolItemProps> = ({
     iconNode = tool.icon;
   }
 
-  const { key: disabledKey, fallback: disabledFallback } =
-    getDisabledLabel(disabledReason);
-  const disabledMessage = t(disabledKey, disabledFallback);
+  const disabledMessage = resolveDisabledMessage(t, disabledReason, tool);
 
   return (
     <Button

@@ -1,6 +1,17 @@
 import React from "react";
+import type { FileId } from "@editor/types/file";
+import type { StirlingFileStub } from "@editor/types/fileContext";
 
-export type WorkbenchBarSection = "top" | "middle" | "bottom" | "tool-panel";
+/** "bar-lead" follows the view switcher, for content naming what the view is showing;
+ *  "bar" renders among the bar's own actions on the right; top/middle/bottom are lanes
+ *  of the retractable tool row beneath it. */
+export type WorkbenchBarSection =
+  | "bar-lead"
+  | "bar"
+  | "top"
+  | "middle"
+  | "bottom"
+  | "tool-panel";
 
 export type WorkbenchBarAction = () => void;
 
@@ -38,4 +49,37 @@ export interface WorkbenchBarButtonConfig {
   className?: string;
   /** Optional active state to highlight the control */
   active?: boolean;
+}
+
+/** One file the bar's download writes out. */
+export interface WorkbenchExportFile {
+  file: File;
+  /** The workbench record these bytes are, if any: lets the download save back
+   *  to its disk location and lets export policies version it. Omit for bytes
+   *  the workbench does not hold, such as unsaved edits. */
+  fileId?: FileId;
+  /** Set for a version the export just committed: it is not in the file
+   *  selectors until the next render. */
+  stub?: StirlingFileStub;
+}
+
+export interface WorkbenchExportOptions {
+  /** Commit unsaved edits as new versions first, so the exported files are ones
+   *  the workbench holds. Cancelling or failing that commit cancels the export. */
+  commitEdits?: boolean;
+}
+
+/**
+ * Stands in for the bar's file-level download and close while a view that owns
+ * what it shows is open. Each is optional; the bar's default runs for the rest.
+ */
+export interface WorkbenchViewFileActions {
+  /**
+   * The files to download in place of the open ones, or null to cancel. The bar
+   * cancels silently, so a view returning null has already told the user why.
+   */
+  getExportFiles?: (
+    options?: WorkbenchExportOptions,
+  ) => Promise<WorkbenchExportFile[] | null>;
+  onClose?: () => void;
 }

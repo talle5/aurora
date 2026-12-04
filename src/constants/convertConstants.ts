@@ -25,12 +25,14 @@ export const CONVERSION_ENDPOINTS = {
   "pdf-office-word": "/api/v1/convert/pdf/word",
   "pdf-office-presentation": "/api/v1/convert/pdf/presentation",
   "pdf-office-text": "/api/v1/convert/pdf/text",
+  "pdf-office-rtf": "/api/v1/convert/pdf/text",
   "pdf-csv": "/api/v1/convert/pdf/csv",
   "pdf-xlsx": "/api/v1/convert/pdf/xlsx",
   "pdf-markdown": "/api/v1/convert/pdf/markdown",
   "pdf-html": "/api/v1/convert/pdf/html",
   "pdf-xml": "/api/v1/convert/pdf/xml",
   "pdf-pdfa": "/api/v1/convert/pdf/pdfa",
+  "pdf-pdfua": "/api/v1/convert/pdf/ua",
   "html-pdf": "/api/v1/convert/html/pdf",
   "markdown-pdf": "/api/v1/convert/markdown/pdf",
   "eml-pdf": "/api/v1/convert/eml/pdf",
@@ -38,8 +40,6 @@ export const CONVERSION_ENDPOINTS = {
   "pdf-cbr": "/api/v1/convert/pdf/cbr",
   "ebook-pdf": "/api/v1/convert/ebook/pdf",
   "pdf-epub": "/api/v1/convert/pdf/epub",
-  "pdf-text-editor": "/api/v1/convert/pdf/text-editor",
-  "text-editor-pdf": "/api/v1/convert/text-editor/pdf",
 } as const;
 
 export const ENDPOINT_NAMES = {
@@ -52,12 +52,15 @@ export const ENDPOINT_NAMES = {
   "pdf-office-word": "pdf-to-word",
   "pdf-office-presentation": "pdf-to-presentation",
   "pdf-office-text": "pdf-to-text",
+  // Same URL as text; RTF has its own endpoint key, which an admin can switch off on its own
+  "pdf-office-rtf": "pdf-to-rtf",
   "pdf-csv": "pdf-to-csv",
   "pdf-xlsx": "pdf-to-xlsx",
   "pdf-markdown": "pdf-to-markdown",
   "pdf-html": "pdf-to-html",
   "pdf-xml": "pdf-to-xml",
   "pdf-pdfa": "pdf-to-pdfa",
+  "pdf-pdfua": "pdf-to-ua",
   "html-pdf": "html-to-pdf",
   "markdown-pdf": "markdown-to-pdf",
   "eml-pdf": "eml-to-pdf",
@@ -65,8 +68,6 @@ export const ENDPOINT_NAMES = {
   "cbr-pdf": "cbr-to-pdf",
   "pdf-cbr": "pdf-to-cbr",
   "pdf-epub": "pdf-to-epub",
-  "pdf-text-editor": "pdf-to-text-editor",
-  "text-editor-pdf": "text-editor-to-pdf",
 } as const;
 
 /** Maps conversion endpoint → [i18n key, English fallback] for display names */
@@ -78,12 +79,14 @@ export const ENDPOINT_I18N: Record<string, [string, string]> = {
   "pdf-to-word": ["PDFToWord.header", "PDF → Word"],
   "pdf-to-presentation": ["PDFToPresentation.header", "PDF → Presentation"],
   "pdf-to-text": ["PDFToText.header", "PDF → Text"],
+  "pdf-to-rtf": ["PDFToText.header", "PDF → RTF"],
   "pdf-to-csv": ["PDFToCSV.header", "PDF → CSV"],
   "pdf-to-xlsx": ["PDFToXLSX.header", "PDF → Excel"],
   "pdf-to-markdown": ["PDFToMarkdown.header", "PDF → Markdown"],
   "pdf-to-html": ["PDFToHTML.header", "PDF → HTML"],
   "pdf-to-xml": ["PDFToXML.header", "PDF → XML"],
   "pdf-to-pdfa": ["pdfToPDFA.header", "PDF → PDF/A"],
+  "pdf-to-ua": ["pdfToPDFUA.header", "PDF → PDF/UA (accessible)"],
   "file-to-pdf": ["convert.fileToPdf", "Office/Document → PDF"],
   "cbr-to-pdf": ["convert.cbrToPdf", "CBR → PDF"],
   "cbz-to-pdf": ["convert.cbzToPdf", "CBZ → PDF"],
@@ -95,10 +98,35 @@ export const ENDPOINT_I18N: Record<string, [string, string]> = {
   "pdf-to-epub": ["convert.pdfToEpub", "PDF → EPUB"],
 };
 
+// Translation keys for the dropdown group names below; the English name is the default
+export const FORMAT_GROUP_LABEL_KEYS: Record<string, string> = {
+  "Multiple Files": "convert.formatGroups.multipleFiles",
+  Document: "convert.formatGroups.document",
+  Archive: "convert.formatGroups.archive",
+  Spreadsheet: "convert.formatGroups.spreadsheet",
+  Presentation: "convert.formatGroups.presentation",
+  Image: "convert.formatGroups.image",
+  Web: "convert.formatGroups.web",
+  Text: "convert.formatGroups.text",
+  Email: "convert.formatGroups.email",
+  eBook: "convert.formatGroups.ebook",
+  File: "convert.formatGroups.file",
+};
+
 // Grouped file extensions for dropdowns
 export const FROM_FORMAT_OPTIONS = [
-  { value: "any", label: "Any", group: "Multiple Files" },
-  { value: "image", label: "Images", group: "Multiple Files" },
+  {
+    value: "any",
+    label: "Any",
+    labelKey: "convert.formatOptions.any",
+    group: "Multiple Files",
+  },
+  {
+    value: "image",
+    label: "Images",
+    labelKey: "convert.formatOptions.images",
+    group: "Multiple Files",
+  },
   { value: "pdf", label: "PDF", group: "Document" },
   { value: "cbz", label: "CBZ", group: "Archive" },
   { value: "cbr", label: "CBR", group: "Archive" },
@@ -125,7 +153,12 @@ export const FROM_FORMAT_OPTIONS = [
   { value: "txt", label: "TXT", group: "Text" },
   { value: "rtf", label: "RTF", group: "Text" },
   { value: "eml", label: "EML", group: "Email" },
-  { value: "msg", label: "MSG (Outlook)", group: "Email" },
+  {
+    value: "msg",
+    label: "MSG (Outlook)",
+    labelKey: "convert.formatOptions.msgOutlook",
+    group: "Email",
+  },
   { value: "epub", label: "EPUB", group: "eBook" },
   { value: "mobi", label: "MOBI", group: "eBook" },
   { value: "azw3", label: "AZW3", group: "eBook" },
@@ -136,6 +169,7 @@ export const TO_FORMAT_OPTIONS = [
   { value: "pdf", label: "PDF", group: "Document" },
   { value: "pdfa", label: "PDF/A", group: "Document" },
   { value: "pdfx", label: "PDF/X", group: "Document" },
+  { value: "pdfua", label: "PDF/UA", group: "Document" },
   { value: "docx", label: "DOCX", group: "Document" },
   { value: "odt", label: "ODT", group: "Document" },
   { value: "cbz", label: "CBZ", group: "Archive" },
@@ -183,6 +217,7 @@ export const CONVERSION_MATRIX: Record<string, string[]> = {
     "xml",
     "pdfa",
     "pdfx",
+    "pdfua",
     "cbz",
     "cbr",
     "epub",
@@ -238,12 +273,13 @@ export const EXTENSION_TO_ENDPOINT: Record<string, Record<string, string>> = {
     csv: "pdf-to-csv",
     xlsx: "pdf-to-xlsx",
     txt: "pdf-to-text",
-    rtf: "pdf-to-text",
+    rtf: "pdf-to-rtf",
     md: "pdf-to-markdown",
     html: "pdf-to-html",
     xml: "pdf-to-xml",
     pdfa: "pdf-to-pdfa",
     pdfx: "pdf-to-pdfa", // PDF/X uses the same endpoint as PDF/A
+    pdfua: "pdf-to-ua",
     cbr: "pdf-to-cbr",
     cbz: "pdf-to-cbz",
     epub: "pdf-to-epub",

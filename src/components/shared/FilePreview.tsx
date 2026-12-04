@@ -1,11 +1,11 @@
 import React from "react";
 import { Box, Center } from "@mantine/core";
-import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
-import { StirlingFileStub } from "@app/types/fileContext";
-import DocumentThumbnail from "@app/components/shared/filePreview/DocumentThumbnail";
-import DocumentStack from "@app/components/shared/filePreview/DocumentStack";
-import HoverOverlay from "@app/components/shared/filePreview/HoverOverlay";
-import NavigationArrows from "@app/components/shared/filePreview/NavigationArrows";
+import { Icon } from "@editor/ui/Icon";
+import { StirlingFileStub } from "@editor/types/fileContext";
+import DocumentThumbnail from "@editor/components/shared/filePreview/DocumentThumbnail";
+import DocumentStack from "@editor/components/shared/filePreview/DocumentStack";
+import HoverOverlay from "@editor/components/shared/filePreview/HoverOverlay";
+import NavigationArrows from "@editor/components/shared/filePreview/NavigationArrows";
 
 export interface FilePreviewProps {
   // Core file data
@@ -43,12 +43,10 @@ const FilePreview: React.FC<FilePreviewProps> = ({
     return (
       <Box style={{ width: "100%", height: "100%" }}>
         <Center style={{ width: "100%", height: "100%" }}>
-          <InsertDriveFileIcon
-            style={{
-              fontSize: "4rem",
-              color: "var(--mantine-color-gray-4)",
-              opacity: 0.6,
-            }}
+          <Icon
+            name="file"
+            size={"4rem"}
+            style={{ color: "var(--mantine-color-gray-4)", opacity: 0.6 }}
           />
         </Center>
       </Box>

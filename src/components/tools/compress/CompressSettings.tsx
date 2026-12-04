@@ -9,13 +9,17 @@ import {
   Tooltip,
   Box,
 } from "@mantine/core";
-import { SegmentedControl } from "@app/ui/SegmentedControl";
-import SliderWithInput from "@app/components/shared/sliderWithInput/SliderWithInput";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
+import SliderWithInput from "@editor/components/shared/sliderWithInput/SliderWithInput";
 import { useTranslation } from "react-i18next";
-import { CompressParameters } from "@app/hooks/tools/compress/useCompressParameters";
-import ButtonSelector from "@app/components/shared/ButtonSelector";
-import { useGroupEnabled } from "@app/hooks/useGroupEnabled";
-import { Z_INDEX_AUTOMATE_DROPDOWN } from "@app/styles/zIndex";
+import {
+  CompressParameters,
+  MAX_COMPRESSION_LEVEL,
+  MIN_COMPRESSION_LEVEL,
+} from "@editor/hooks/tools/compress/useCompressParameters";
+import ButtonSelector from "@editor/components/shared/ButtonSelector";
+import { useGroupEnabled } from "@editor/hooks/useGroupEnabled";
+import { Z_INDEX_AUTOMATE_DROPDOWN } from "@editor/styles/zIndex";
 
 interface CompressSettingsProps {
   parameters: CompressParameters;
@@ -32,10 +36,8 @@ const CompressSettings = ({
   disabled = false,
 }: CompressSettingsProps) => {
   const { t } = useTranslation();
-  const {
-    enabled: imageMagickAvailable,
-    unavailableReason: imageMagickReason,
-  } = useGroupEnabled("ImageMagick");
+  const { enabled: lineArtAvailable, unavailableReason: lineArtReason } =
+    useGroupEnabled("LineArt");
 
   return (
     <Stack gap="md">
@@ -67,8 +69,8 @@ const CompressSettings = ({
             value={parameters.compressionLevel}
             onChange={(value) => onParameterChange("compressionLevel", value)}
             disabled={disabled}
-            min={1}
-            max={9}
+            min={MIN_COMPRESSION_LEVEL}
+            max={MAX_COMPRESSION_LEVEL}
             step={1}
             suffix=""
           />
@@ -116,6 +118,7 @@ const CompressSettings = ({
               style={{ flex: 1 }}
             />
             <Select
+              aria-label={t("compress.settings.desiredSizeUnit", "Size unit")}
               value={parameters.fileSizeUnit}
               onChange={(value) => {
                 // Prevent deselection - if value is null/undefined, keep the current value
@@ -169,20 +172,19 @@ const CompressSettings = ({
 
         <Tooltip
           label={
-            imageMagickReason ??
+            lineArtReason ??
             t(
               "compress.lineArt.unavailable",
-              "ImageMagick is not installed or enabled on this server",
+              "Line art conversion is not available on this server",
             )
           }
-          disabled={imageMagickAvailable !== false}
+          disabled={lineArtAvailable !== false}
           multiline
           maw={280}
         >
           <Box
             style={{
-              cursor:
-                imageMagickAvailable === false ? "not-allowed" : undefined,
+              cursor: lineArtAvailable === false ? "not-allowed" : undefined,
             }}
           >
             <Checkbox
@@ -190,22 +192,21 @@ const CompressSettings = ({
               onChange={(event) =>
                 onParameterChange("lineArt", event.currentTarget.checked)
               }
-              disabled={disabled || imageMagickAvailable === false}
+              disabled={disabled || lineArtAvailable === false}
               label={t(
                 "compress.lineArt.label",
                 "Convert images to line art (bilevel)",
               )}
               description={
-                imageMagickAvailable !== false
+                lineArtAvailable !== false
                   ? t(
                       "compress.lineArt.description",
-                      "Uses ImageMagick to reduce pages to high-contrast black and white for maximum size reduction.",
+                      "Reduces images to high-contrast black and white for maximum size reduction.",
                     )
                   : undefined
               }
               style={{
-                pointerEvents:
-                  imageMagickAvailable === false ? "none" : undefined,
+                pointerEvents: lineArtAvailable === false ? "none" : undefined,
               }}
             />
           </Box>
@@ -214,7 +215,9 @@ const CompressSettings = ({
           <Stack
             gap="xs"
             style={{
-              opacity: disabled || imageMagickAvailable === false ? 0.6 : 1,
+              // Dimmed enough to read as inactive, but not so far that the
+              // muted labels inside drop below the 4.5:1 text floor.
+              opacity: disabled || lineArtAvailable === false ? 0.8 : 1,
             }}
           >
             <Text size="sm" fw={600}>
@@ -242,8 +245,10 @@ const CompressSettings = ({
                 const thresholdMap = [20, 35, 50, 65, 80];
                 onParameterChange("lineArtThreshold", thresholdMap[value - 1]);
               }}
-              disabled={disabled || imageMagickAvailable === false}
+              disabled={disabled || lineArtAvailable === false}
               label={null}
+              // The thumb is a div, so the heading above cannot name it.
+              thumbLabel={t("compress.lineArt.detailLevel", "Detail level")}
               marks={[
                 { value: 1 },
                 { value: 2 },
@@ -262,17 +267,17 @@ const CompressSettings = ({
                 {
                   value: "1",
                   label: t("compress.lineArt.edgeLow", "Gentle"),
-                  disabled: disabled || imageMagickAvailable === false,
+                  disabled: disabled || lineArtAvailable === false,
                 },
                 {
                   value: "2",
                   label: t("compress.lineArt.edgeMedium", "Balanced"),
-                  disabled: disabled || imageMagickAvailable === false,
+                  disabled: disabled || lineArtAvailable === false,
                 },
                 {
                   value: "3",
                   label: t("compress.lineArt.edgeHigh", "Strong"),
-                  disabled: disabled || imageMagickAvailable === false,
+                  disabled: disabled || lineArtAvailable === false,
                 },
               ]}
               value={parameters.lineArtEdgeLevel.toString()}

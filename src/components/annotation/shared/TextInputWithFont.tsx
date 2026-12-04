@@ -8,9 +8,10 @@ import {
   Group,
   Box,
 } from "@mantine/core";
-import { SegmentedControl } from "@app/ui/SegmentedControl";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
 import { useTranslation } from "react-i18next";
-import { ColorPicker } from "@app/components/annotation/shared/ColorPicker";
+import { ColorPicker } from "@editor/components/annotation/shared/ColorPicker";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface TextInputWithFontProps {
   text: string;
@@ -113,6 +114,7 @@ export const TextInputWithFont: React.FC<TextInputWithFontProps> = ({
         label={label}
         placeholder={placeholder}
         value={text}
+        className={privateContentClassName}
         onChange={(e) => {
           onTextChange(e.target.value);
           onAnyChange?.();
@@ -227,7 +229,7 @@ export const TextInputWithFont: React.FC<TextInputWithFontProps> = ({
                     width: 24,
                     height: 24,
                     backgroundColor: textColor,
-                    border: "1px solid #ccc",
+                    border: "1px solid var(--c-border)",
                     borderRadius: 4,
                     cursor: disabled ? "default" : "pointer",
                   }}

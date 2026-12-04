@@ -2,13 +2,18 @@ import { useTranslation } from "react-i18next";
 import {
   useToolOperation,
   defineSingleFileTool,
-} from "@app/hooks/tools/shared/useToolOperation";
-
-import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
+} from "@editor/hooks/tools/shared/useToolOperation";
+import {
+  objectToFormData,
+  type ToolApiParams,
+  type ToolEndpoint,
+} from "@editor/hooks/tools/shared/toolApiMapping";
+import { createStandardErrorHandler } from "@editor/utils/toolErrorHandler";
 import {
   AddStampParameters,
   defaultParameters,
-} from "@app/components/tools/addStamp/useAddStampParameters";
+  validateAddStampParameters,
+} from "@editor/components/tools/addStamp/useAddStampParameters";
 
 const ENDPOINT = "/api/v1/misc/add-stamp" satisfies ToolEndpoint;
 type AddStampApiParams = ToolApiParams[typeof ENDPOINT];
@@ -36,7 +41,7 @@ export const addStampToApiParams = (
     alphabet: parameters.alphabet,
   };
 
-  if (stampType === "text") {
+  if (stampType !== "image") {
     apiParams.stampText = parameters.stampText;
   }
 
@@ -84,6 +89,7 @@ export const buildAddStampFormData = (
   );
 
 export const addStampOperationConfig = defineSingleFileTool({
+  validateParams: validateAddStampParameters,
   buildFormData: buildAddStampFormData,
   toApiParams: addStampToApiParams,
   fromApiParams: addStampFromApiParams,

@@ -1,9 +1,9 @@
-import { useHotkeys } from "@app/contexts/HotkeyContext";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
-import { ToolRegistryEntry } from "@app/data/toolsTaxonomy";
-import { ToolId } from "@app/types/toolId";
-import type { ToolAvailabilityMap } from "@app/hooks/useToolManagement";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
+import { useHotkeys } from "@editor/contexts/HotkeyContext";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
+import { ToolRegistryEntry } from "@editor/data/toolsTaxonomy";
+import { ToolId } from "@editor/types/toolId";
+import type { ToolAvailabilityMap } from "@editor/hooks/useToolManagement";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
 
 export const getItemClasses = (isDetailed: boolean): string => {
   return isDetailed ? "tool-panel__fullscreen-item--detailed" : "";
@@ -68,6 +68,28 @@ export const getToolDisabledReason = (
   }
 
   return null;
+};
+
+const AVAILABILITY_REASONS: ToolDisabledReason[] = [
+  "disabledByAdmin",
+  "missingDependency",
+  "unknownUnavailable",
+];
+
+/** Per-tool override for availability-driven disabled labels, else the generic one. */
+export const resolveDisabledMessage = (
+  t: (key: string, fallback: string) => string,
+  disabledReason: ToolDisabledReason,
+  tool: ToolRegistryEntry,
+): string => {
+  if (
+    tool.unavailableMessage &&
+    AVAILABILITY_REASONS.includes(disabledReason)
+  ) {
+    return tool.unavailableMessage;
+  }
+  const { key, fallback } = getDisabledLabel(disabledReason);
+  return t(key, fallback);
 };
 
 export const getDisabledLabel = (

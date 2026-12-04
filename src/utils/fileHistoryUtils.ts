@@ -4,7 +4,7 @@
  * Helper functions for IndexedDB-based file history management.
  * Handles file history operations and lineage tracking.
  */
-import { StirlingFileStub } from "@app/types/fileContext";
+import { StirlingFileStub } from "@editor/types/fileContext";
 
 /**
  * Group files by processing branches - each branch ends in a leaf file
@@ -63,7 +63,7 @@ export function groupFilesByOriginal(
       }
 
       // Check for infinite loops before moving to next
-      if (nextFile && lineagePath.some((file) => file.id === nextFile!.id)) {
+      if (nextFile && lineagePath.some((file) => file.id === nextFile.id)) {
         break;
       }
 

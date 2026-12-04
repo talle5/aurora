@@ -1,54 +1,139 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useZoom, ZoomMode } from "@embedpdf/plugin-zoom/react";
+import type { Point, ZoomLevel } from "@embedpdf/plugin-zoom";
 import { useSpread, SpreadMode } from "@embedpdf/plugin-spread/react";
-import { useViewer } from "@app/contexts/ViewerContext";
-import { useActiveDocumentId } from "@app/components/viewer/useActiveDocumentId";
-import { useFileState } from "@app/contexts/FileContext";
+import { useScroll } from "@embedpdf/plugin-scroll/react";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import type { ZoomAPIWrapper } from "@editor/contexts/viewer/viewerBridges";
+import { useActiveDocumentId } from "@editor/components/viewer/useActiveDocumentId";
+import { useAllFiles, useFileSelection } from "@editor/contexts/FileContext";
 import {
   determineAutoZoom,
   DEFAULT_FALLBACK_ZOOM,
   DEFAULT_VISIBILITY_THRESHOLD,
   useFitWidthResize,
-} from "@app/utils/viewerZoom";
-import { getFirstPageAspectRatioFromStub } from "@app/utils/pageMetadata";
-import { useDocumentReady } from "@app/components/viewer/hooks/useDocumentReady";
+} from "@editor/utils/viewerZoom";
+import { getFirstPageAspectRatioFromStub } from "@editor/utils/pageMetadata";
+import { useDocumentReady } from "@editor/components/viewer/hooks/useDocumentReady";
+import { useViewerPageTool } from "@editor/contexts/viewer/ViewerPageTool";
+import { useIsMobile } from "@editor/hooks/useIsMobile";
 import {
   preferencesService,
   type ViewerZoomSetting,
-} from "@app/services/preferencesService";
+} from "@editor/services/preferencesService";
+
+function isFitMode(level: ZoomLevel): boolean {
+  return level === ZoomMode.FitWidth || level === ZoomMode.FitPage;
+}
 
 /**
  * Connects the PDF zoom plugin to the shared ViewerContext.
+ *
+ * A fit mode requested through the context's zoom API is the user's choice and
+ * stays put: the plugin re-fits it on resize, spread and rotation itself. Only
+ * the fit width this bridge lands on while auto-zooming is re-evaluated by the
+ * auto heuristic on resize and spread changes.
  */
 export function ZoomAPIBridge() {
   const activeDocumentId = useActiveDocumentId();
   const documentReady = useDocumentReady();
+  const lastAutoZoomedRootIdRef = useRef<string | null>(null);
+  const explicitFitRef = useRef(false);
 
   // Don't render the inner component until we have a valid document ID and document is ready
   if (!activeDocumentId || !documentReady) {
     return null;
   }
 
-  return <ZoomAPIBridgeInner documentId={activeDocumentId} />;
+  return (
+    <ZoomAPIBridgeInner
+      key={activeDocumentId}
+      documentId={activeDocumentId}
+      lastAutoZoomedRootIdRef={lastAutoZoomedRootIdRef}
+      explicitFitRef={explicitFitRef}
+    />
+  );
 }
 
-function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
+function ZoomAPIBridgeInner({
+  documentId,
+  lastAutoZoomedRootIdRef,
+  explicitFitRef,
+}: {
+  documentId: string;
+  lastAutoZoomedRootIdRef: React.MutableRefObject<string | null>;
+  explicitFitRef: React.MutableRefObject<boolean>;
+}) {
   const { provides: zoom, state: zoomState } = useZoom(documentId);
-  const { spreadMode } = useSpread(documentId);
+  const liveZoomState = zoom?.getState() ?? zoomState;
+  const { provides: spread, spreadMode } = useSpread(documentId);
+  const { state: scrollState } = useScroll(documentId);
+  const totalPages = scrollState?.totalPages ?? 0;
   const { registerBridge, triggerImmediateZoomUpdate } = useViewer();
-  const { selectors } = useFileState();
+  const { fileStubs } = useAllFiles();
+  const { selectedFileIds } = useFileSelection();
 
-  const hasSetInitialZoom = useRef(false);
+  const activeId = selectedFileIds?.[0];
+  const activeStub =
+    (activeId ? fileStubs.find((s) => s.id === activeId) : undefined) ??
+    fileStubs[0];
+  const activeFileRootId = activeStub?.originalFileId || activeStub?.id;
+  // A document opened into a page tool on a small screen starts at full
+  // width, where its content is large enough to work on.
+  const isMobile = useIsMobile();
+  const pageToolActive = useViewerPageTool() != null;
+  const fitForPageTool = isMobile && pageToolActive;
+
+  const hasSetInitialZoom = useRef(
+    !!activeFileRootId && activeFileRootId === lastAutoZoomedRootIdRef.current,
+  );
   const lastSpreadMode = useRef(spreadMode ?? SpreadMode.None);
-  const lastFileId = useRef<string | undefined>(undefined);
   const lastAppliedZoom = useRef<number | null>(null);
   const zoomRef = useRef(zoom);
   const [autoZoomTick, setAutoZoomTick] = useState(0);
 
-  // Keep zoom ref updated
+  const spreadRef = useRef(spread);
   useEffect(() => {
+    spreadRef.current = spread;
+  }, [spread]);
+
+  // Keep zoom ref updated; the capability identity can change and
+  // requestFitWidth plus bridge registration read through this ref.
+  useLayoutEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
+
+  const [spreadReadyTick, setSpreadReadyTick] = useState(0);
+
+  const checkSpreadReady = useCallback(() => {
+    if (!spreadRef.current) {
+      return false;
+    }
+    try {
+      const pages = spreadRef.current.getSpreadPages();
+      return Array.isArray(pages) && pages.length > 0;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (checkSpreadReady()) return;
+    const interval = setInterval(() => {
+      if (checkSpreadReady()) {
+        setSpreadReadyTick((t) => t + 1);
+        clearInterval(interval);
+      }
+    }, 50);
+    return () => clearInterval(interval);
+  }, [checkSpreadReady, documentId, totalPages]);
 
   const scheduleAutoZoom = useCallback(() => {
     hasSetInitialZoom.current = false;
@@ -56,64 +141,66 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
     setAutoZoomTick((tick) => tick + 1);
   }, []);
 
+  const rescheduleAutoZoom = useCallback(() => {
+    if (explicitFitRef.current) return;
+    scheduleAutoZoom();
+  }, [explicitFitRef, scheduleAutoZoom]);
+
   const requestFitWidth = useCallback(() => {
-    if (zoomRef.current) {
-      zoomRef.current.requestZoom(ZoomMode.FitWidth, { vx: 0.5, vy: 0 });
+    if (zoomRef.current && checkSpreadReady()) {
+      try {
+        zoomRef.current.requestZoom(ZoomMode.FitWidth, { vx: 0.5, vy: 0 });
+      } catch (error) {
+        console.warn("[ZoomAPIBridge] Failed to request fit width:", error);
+      }
     }
-  }, []);
+  }, [checkSpreadReady]);
 
-  const stubs = selectors.getStirlingFileStubs();
-  const firstFileStub = stubs[0];
-  const firstFileId = firstFileStub?.id;
-
-  // Extract primitive values from zoomState for dependency arrays
-  const zoomLevel = zoomState?.zoomLevel;
-  const currentZoomLevel = zoomState?.currentZoomLevel;
+  // Extract primitive values from liveZoomState for dependency arrays
+  const zoomLevel = liveZoomState?.zoomLevel;
+  const currentZoomLevel = liveZoomState?.currentZoomLevel;
 
   // Extract metadata aspect ratio as a primitive to avoid object reference issues
-  const metadataAspectRatio = getFirstPageAspectRatioFromStub(firstFileStub);
+  const metadataAspectRatio = getFirstPageAspectRatioFromStub(activeStub);
 
   useEffect(() => {
-    if (!firstFileId) {
+    if (!activeFileRootId) {
       hasSetInitialZoom.current = false;
-      lastFileId.current = undefined;
+      lastAutoZoomedRootIdRef.current = null;
       lastAppliedZoom.current = null;
+      explicitFitRef.current = false;
       return;
     }
 
-    if (firstFileId !== lastFileId.current) {
-      lastFileId.current = firstFileId;
+    // Only reset zoom when opening a genuinely different document, not on version increments
+    if (activeFileRootId !== lastAutoZoomedRootIdRef.current) {
+      lastAutoZoomedRootIdRef.current = activeFileRootId;
+      explicitFitRef.current = false;
       scheduleAutoZoom();
     }
-  }, [firstFileId, scheduleAutoZoom]);
+  }, [activeFileRootId, explicitFitRef, scheduleAutoZoom]);
 
   useEffect(() => {
     const currentSpreadMode = spreadMode ?? SpreadMode.None;
     if (currentSpreadMode !== lastSpreadMode.current) {
       lastSpreadMode.current = currentSpreadMode;
 
-      const hadTrackedAutoZoom = lastAppliedZoom.current !== null;
-      if (
-        zoomLevel === ZoomMode.FitWidth ||
-        zoomLevel === ZoomMode.Automatic ||
-        hadTrackedAutoZoom
-      ) {
+      if (zoomLevel === ZoomMode.FitWidth || zoomLevel === ZoomMode.Automatic) {
         requestFitWidth();
-        scheduleAutoZoom();
+        rescheduleAutoZoom();
       }
     }
-  }, [spreadMode, zoomLevel, scheduleAutoZoom, requestFitWidth]);
+  }, [spreadMode, zoomLevel, rescheduleAutoZoom, requestFitWidth]);
 
   const isManagedZoom =
+    checkSpreadReady() &&
     !!zoom &&
-    (zoomLevel === ZoomMode.FitWidth ||
-      zoomLevel === ZoomMode.Automatic ||
-      lastAppliedZoom.current !== null);
+    (zoomLevel === ZoomMode.FitWidth || zoomLevel === ZoomMode.Automatic);
 
   useFitWidthResize({
     isManaged: isManagedZoom,
     requestFitWidth,
-    onDebouncedResize: scheduleAutoZoom,
+    onDebouncedResize: rescheduleAutoZoom,
   });
 
   useEffect(() => {
@@ -121,11 +208,11 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
       return;
     }
 
-    if (!firstFileId) {
+    if (!activeFileRootId || !checkSpreadReady()) {
       return;
     }
 
-    if (hasSetInitialZoom.current) {
+    if (hasSetInitialZoom.current || explicitFitRef.current) {
       return;
     }
 
@@ -145,7 +232,11 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
       level: number | ZoomMode,
       effectiveZoom: number,
     ) => {
-      zoom.requestZoom(level, { vx: 0.5, vy: 0 });
+      try {
+        zoom.requestZoom(level, { vx: 0.5, vy: 0 });
+      } catch (error) {
+        console.warn("[ZoomAPIBridge] Failed to request zoom:", error);
+      }
       lastAppliedZoom.current = effectiveZoom;
       triggerImmediateZoomUpdate(Math.round(effectiveZoom * 100));
       hasSetInitialZoom.current = true;
@@ -158,6 +249,11 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
       const pagesPerSpread = currentSpreadMode !== SpreadMode.None ? 2 : 1;
 
       if (cancelled) {
+        return;
+      }
+
+      if (fitForPageTool) {
+        applyTrackedZoom(ZoomMode.FitWidth, fitWidthZoom);
         return;
       }
 
@@ -217,12 +313,16 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
     zoom,
     zoomLevel,
     currentZoomLevel,
-    firstFileId,
+    activeFileRootId,
+    checkSpreadReady,
+    spreadReadyTick,
     metadataAspectRatio,
     requestFitWidth,
     autoZoomTick,
     spreadMode,
     triggerImmediateZoomUpdate,
+    explicitFitRef,
+    fitForPageTool,
   ]);
 
   // Subscribe to zoom changes - use ref to avoid re-subscribing when zoom reference changes
@@ -240,7 +340,12 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
     }
 
     zoomSubscriptionRef.current = zoom.onZoomChange(
-      (event: { newZoom?: number }) => {
+      (event: { newZoom?: number; level?: ZoomLevel }) => {
+        // Wheel, pinch and marquee zoom reach the plugin directly, so a numeric
+        // level, not the context API, is what ends an explicit fit.
+        if (typeof event?.level === "number") {
+          explicitFitRef.current = false;
+        }
         if (typeof event?.newZoom !== "number") {
           return;
         }
@@ -255,33 +360,57 @@ function ZoomAPIBridgeInner({ documentId }: { documentId: string }) {
         zoomSubscriptionRef.current = null;
       }
     };
-  }, [zoom, triggerImmediateZoomUpdate]);
+  }, [zoom, triggerImmediateZoomUpdate, explicitFitRef]);
+
+  const contextZoomApi = useMemo<ZoomAPIWrapper>(
+    () => ({
+      zoomIn: () => zoomRef.current?.zoomIn(),
+      zoomOut: () => zoomRef.current?.zoomOut(),
+      toggleMarqueeZoom: () => zoomRef.current?.toggleMarqueeZoom(),
+      requestZoom: (level: ZoomLevel, center?: Point) => {
+        // Set from the requested mode, not just the fit ones: Automatic hands
+        // the fit back to the auto heuristic, so it has to clear the flag.
+        explicitFitRef.current = isFitMode(level);
+        zoomRef.current?.requestZoom(level, center);
+      },
+    }),
+    [explicitFitRef],
+  );
 
   // Extract primitive values to avoid dependency on object reference
-  const zoomStateCurrentZoomLevel = zoomState?.currentZoomLevel;
+  const zoomStateCurrentZoomLevel = liveZoomState?.currentZoomLevel;
 
   // Register bridge - only re-run when actual values change
-  useEffect(() => {
+  useLayoutEffect(() => {
     const currentZoom = zoomRef.current;
     if (!currentZoom || zoomStateCurrentZoomLevel === undefined) {
       return;
     }
 
     const currentZoomLevel =
-      lastAppliedZoom.current ?? zoomStateCurrentZoomLevel ?? 1;
+      zoomStateCurrentZoomLevel ?? lastAppliedZoom.current ?? 1;
 
     const newState = {
       currentZoom: currentZoomLevel,
       zoomPercent: Math.round(currentZoomLevel * 100),
+      level: zoomLevel,
     };
 
-    triggerImmediateZoomUpdate(newState.zoomPercent);
-
+    // Registered before notifying, so a listener that reads getZoomState()
+    // sees the level this notification is about.
     registerBridge("zoom", {
       state: newState,
-      api: currentZoom,
+      api: contextZoomApi,
     });
-  }, [zoomStateCurrentZoomLevel, registerBridge, triggerImmediateZoomUpdate]);
+
+    triggerImmediateZoomUpdate(newState.zoomPercent);
+  }, [
+    zoomStateCurrentZoomLevel,
+    zoomLevel,
+    registerBridge,
+    triggerImmediateZoomUpdate,
+    contextZoomApi,
+  ]);
 
   return null;
 }

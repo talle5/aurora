@@ -1,9 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ActionIcon, Menu } from "@mantine/core";
-import CloseIcon from "@mui/icons-material/Close";
-import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
-import type { IconBadgeAccent } from "@app/ui/IconBadge";
-import "@app/ui/PanelHeader.css";
+import { Icon } from "@editor/ui/Icon";
+import type { IconBadgeAccent } from "@editor/ui/IconBadge";
+import "@editor/ui/PanelHeader.css";
 
 export interface PanelHeaderMenuItem {
   /** Stable key; falls back to the item index. */
@@ -41,7 +40,7 @@ export interface PanelHeaderProps {
   /** Right-aligned content rendered inside the header bar, after the title
    *  (e.g. a status badge). */
   actions?: ReactNode;
-  /** Applied to the inner header element — e.g. to set a view-transition-name. */
+  /** Applied to the inner header element. */
   barClassName?: string;
   /** Applied to the outer header container. */
   className?: string;
@@ -95,10 +94,7 @@ export function PanelHeader({
         <span className="sui-panelhdr__actions">{actions}</span>
       )}
       {hasMenu && (
-        <KeyboardArrowDownIcon
-          className="sui-panelhdr__chevron"
-          sx={{ fontSize: 18 }}
-        />
+        <Icon name="chevron-down" size={18} className="sui-panelhdr__chevron" />
       )}
     </>
   );
@@ -141,7 +137,7 @@ export function PanelHeader({
           onClick={onClose}
           aria-label={closeLabel}
         >
-          <CloseIcon sx={{ fontSize: 18 }} />
+          <Icon name="x" size={18} />
         </ActionIcon>
       )}
     </div>

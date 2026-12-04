@@ -4,8 +4,8 @@ import {
   addPasswordFromApiParams,
   addPasswordToApiParams,
   useAddPasswordOperation,
-} from "@app/hooks/tools/addPassword/useAddPasswordOperation";
-import type { AddPasswordFullParameters } from "@app/hooks/tools/addPassword/useAddPasswordParameters";
+} from "@editor/hooks/tools/addPassword/useAddPasswordOperation";
+import type { AddPasswordFullParameters } from "@editor/hooks/tools/addPassword/useAddPasswordParameters";
 
 // Mock the useToolOperation hook
 vi.mock("../shared/useToolOperation", async () => {
@@ -33,7 +33,7 @@ import {
   ToolOperationHook,
   ToolType,
   useToolOperation,
-} from "@app/hooks/tools/shared/useToolOperation";
+} from "@editor/hooks/tools/shared/useToolOperation";
 
 describe("useAddPasswordOperation", () => {
   const mockUseToolOperation = vi.mocked(useToolOperation);
@@ -147,6 +147,15 @@ describe("useAddPasswordOperation", () => {
 });
 
 describe("addPassword mappers", () => {
+  test("falls back to the default key length when the stored step omits it", () => {
+    // A pipeline step saved without keyLength must not deserialize to
+    // undefined: the settings UI calls keyLength.toString() on it.
+    const restored = addPasswordFromApiParams({
+      password: "user-pw",
+    });
+    expect(restored.keyLength).toBe(128);
+  });
+
   test("round-trips backend params, including the flattened permissions", () => {
     // Baseline differs from the configured values so the round trip fails if
     // fromApiParams drops a field instead of reconstructing it.

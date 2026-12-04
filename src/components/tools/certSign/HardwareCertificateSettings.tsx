@@ -9,20 +9,24 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import { CertSignParameters } from "@app/hooks/tools/certSign/useCertSignParameters";
+import { CertSignParameters } from "@editor/hooks/tools/certSign/useCertSignParameters";
 import {
   getHardwareSigningCapabilities,
   HardwareCertificateInfo,
   listPkcs11Certificates,
   listWindowsCertificates,
   Pkcs11LibraryInfo,
-} from "@app/services/hardwareSigningService";
+} from "@editor/services/hardwareSigningService";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface HardwareCertificateSettingsProps {
   parameters: CertSignParameters;
-  onParameterChange: (key: keyof CertSignParameters, value: any) => void;
+  onParameterChange: <K extends keyof CertSignParameters>(
+    key: K,
+    value: CertSignParameters[K],
+  ) => void;
   disabled?: boolean;
 }
 
@@ -176,16 +180,20 @@ const HardwareCertificateSettings = ({
     setError(null);
     listWindowsCertificates()
       .then(applyCerts)
-      .catch((e: any) =>
+      .catch((e) => {
+        const err = e as {
+          response?: { data?: { message?: string } };
+          message?: string;
+        };
         setError(
-          e?.response?.data?.message ||
-            e?.message ||
+          err?.response?.data?.message ||
+            err?.message ||
             t(
               "certSign.hardware.windowsLoadError",
               "Could not read the Windows certificate store",
             ),
-        ),
-      )
+        );
+      })
       .finally(() => setLoading(false));
   }, [applyCerts, t]);
 
@@ -221,16 +229,20 @@ const HardwareCertificateSettings = ({
       pin: parameters.password,
     })
       .then(applyCerts)
-      .catch((e: any) =>
+      .catch((e) => {
+        const err = e as {
+          response?: { data?: { message?: string } };
+          message?: string;
+        };
         setError(
-          e?.response?.data?.message ||
-            e?.message ||
+          err?.response?.data?.message ||
+            err?.message ||
             t(
               "certSign.hardware.pkcs11LoadError",
               "Could not read certificates from the token. Check the PIN and driver.",
             ),
-        ),
-      )
+        );
+      })
       .finally(() => setLoading(false));
   }, [
     applyCerts,
@@ -335,6 +347,10 @@ const HardwareCertificateSettings = ({
               )}
               data={certOptions}
               value={parameters.alias ?? null}
+              className={privateContentClassName}
+              comboboxProps={{
+                classNames: { dropdown: privateContentClassName },
+              }}
               onChange={(v) => onParameterChange("alias", v ?? undefined)}
               disabled={disabled || loading}
               searchable
@@ -440,6 +456,10 @@ const HardwareCertificateSettings = ({
               )}
               data={certOptions}
               value={parameters.alias ?? null}
+              className={privateContentClassName}
+              comboboxProps={{
+                classNames: { dropdown: privateContentClassName },
+              }}
               onChange={(v) => onParameterChange("alias", v ?? undefined)}
               disabled={disabled || loading}
               searchable

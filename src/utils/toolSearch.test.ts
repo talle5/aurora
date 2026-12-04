@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { filterToolRegistryByQuery } from "@app/utils/toolSearch";
+import { filterToolRegistryByQuery } from "@editor/utils/toolSearch";
 import {
   ToolCategoryId,
   SubcategoryId,
   ToolRegistry,
   ToolRegistryEntry,
-} from "@app/data/toolsTaxonomy";
+} from "@editor/data/toolsTaxonomy";
 
 function makeEntry(name: string, tags: string): ToolRegistryEntry {
   return {
@@ -34,10 +34,6 @@ const registry: Partial<ToolRegistry> = {
   changeMetadata: makeEntry(
     "Change Metadata",
     "edit,modify,update,metadata,properties,document properties,author,title,subject,keywords,creator,producer,info,document info,file properties",
-  ),
-  scannerEffect: makeEntry(
-    "Scanner Effect",
-    "scan,simulate,create,fake scan,look scanned,scanner effect,make look scanned,photocopy effect,simulate scanner,realistic scan",
   ),
   adjustContrast: makeEntry(
     "Adjust Colours/Contrast",

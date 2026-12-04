@@ -3,8 +3,8 @@ import {
   bypassOnboarding,
   mockAppApis,
   seedCookieConsent,
-} from "@app/tests/helpers/api-stubs";
-import { openSettings } from "@app/tests/helpers/ui-helpers";
+} from "@editor/tests/helpers/api-stubs";
+import { openSettings } from "@editor/tests/helpers/ui-helpers";
 
 /**
  * Stubbed teams-management UI coverage. The proprietary Teams section
@@ -42,7 +42,7 @@ async function setUpAdminWithTeams(
   await page.route("**/api/v1/proprietary/ui-data/teams", (route) =>
     route.fulfill({ json: teams }),
   );
-  await page.goto("/");
+  await page.goto("/editor");
 }
 
 test.describe("Teams management UI", () => {

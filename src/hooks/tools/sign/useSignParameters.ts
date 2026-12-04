@@ -1,4 +1,4 @@
-import { useBaseParameters } from "@app/hooks/tools/shared/useBaseParameters";
+import { useBaseParameters } from "@editor/hooks/tools/shared/useBaseParameters";
 
 export interface SignaturePosition {
   x: number;
@@ -32,7 +32,7 @@ export const DEFAULT_PARAMETERS: SignParameters = {
   textAlign: "left",
 };
 
-const validateSignParameters = (parameters: SignParameters): boolean => {
+export const validateSignParameters = (parameters: SignParameters): boolean => {
   // Basic validation
   if (!parameters.signatureType) return false;
 

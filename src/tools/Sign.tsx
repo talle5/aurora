@@ -1,4 +1,4 @@
-import { createStampTool } from "@app/tools/stamp/createStampTool";
+import { createStampTool } from "@editor/tools/stamp/createStampTool";
 
 const Sign = createStampTool({
   toolId: "sign",
@@ -8,6 +8,7 @@ const Sign = createStampTool({
   defaultSignatureType: "canvas",
   enableApplyAction: true,
   enableSharedSigning: true,
+  settingsPanel: "wallet",
 });
 
 export default Sign;

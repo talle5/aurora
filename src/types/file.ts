@@ -3,8 +3,8 @@
  * FileContext uses pure File objects with separate ID tracking
  */
 
-import { ToolId } from "@app/types/toolId";
-import { FolderId } from "@app/types/folder";
+import { ToolId } from "@editor/types/toolId";
+import { FolderId } from "@editor/types/folder";
 
 declare const tag: unique symbol;
 export type FileId = string & { readonly [tag]: "FileId" };
@@ -16,6 +16,9 @@ export type FileId = string & { readonly [tag]: "FileId" };
 export interface ToolOperation {
   toolId: ToolId;
   timestamp: number;
+  /** Overrides the tool's own name in history. Set by a policy run to its pipeline's name, since
+   *  every policy records the same "automate" toolId. */
+  label?: string;
 }
 
 /**
@@ -62,13 +65,16 @@ export interface BaseFileMetadata {
   sourceFileIds?: FileId[];
 
   /**
-   * The cloud folder this file lives in. Semantics:
-   * - `remoteStorageId == null` → file is local-only; folderId MUST be null.
-   * - `remoteStorageId != null && folderId == null` → file is at the cloud root.
-   * - `remoteStorageId != null && folderId == X` → file lives in cloud folder X.
+   * The folder this file lives in. Semantics by storage state:
+   * - Cloud-stored (`remoteStorageId != null`): server-authoritative — null is
+   *   the cloud root, X is server folder X; the sync overwrites it.
+   * - Local-only: browser-owned — a browser folder's id, or the server folder
+   *   the file was placed in at upload time, which membership the server
+   *   adopts once the save-to-server lands (and which keeps the file visibly
+   *   in its folder if that save fails).
    *
-   * The "Local" pseudo-folder in the UI is the predicate `remoteStorageId == null`;
-   * it has no corresponding {@code folderId} value. Folders are a server-only concept.
+   * The "Local" pseudo-folder in the UI is the predicate
+   * `remoteStorageId == null && folderId == null`.
    */
   folderId?: FolderId | null;
 
@@ -82,6 +88,22 @@ export interface BaseFileMetadata {
   remoteHasShareLinks?: boolean; // True when owner has shared this file
   remoteHasUserShares?: boolean; // True when owner has invited specific users
   remoteShareToken?: string; // Share token when file is from a share link
+  cloudOrigin?: CloudOrigin;
+}
+
+export interface CloudOrigin {
+  provider: "onedrive";
+  accountId: number;
+  driveId: string;
+  itemId: string;
+  parentId: string | null;
+  name: string;
+  eTag: string | null;
+  webUrl: string | null;
+  /** Stirling created this item (a copy or a folder save), so Save may update it. */
+  stirlingCopy?: boolean;
+  /** The file version last read from or saved to OneDrive. */
+  savedFileId?: string;
 }
 
 /**

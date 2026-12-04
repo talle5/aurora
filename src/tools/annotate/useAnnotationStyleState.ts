@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import type { AnnotationToolId } from "@app/components/viewer/viewerTypes";
+import type { AnnotationToolId } from "@editor/components/viewer/viewerTypes";
 
 type Size = { width: number; height: number };
 
@@ -71,6 +71,8 @@ export interface AnnotationStyleStateReturn {
   getActiveColor: (target: string | null) => string;
 }
 
+const ARROW_LINE_WIDTH = 3;
+
 export const useAnnotationStyleState = (
   cssToPdfSize?: (size: Size) => Size,
 ): AnnotationStyleStateReturn => {
@@ -92,12 +94,12 @@ export const useAnnotationStyleState = (
   >("left");
   const [textBackgroundColor, setTextBackgroundColor] = useState<string>("");
   const [noteBackgroundColor, setNoteBackgroundColor] = useState("#ffd54f");
-  const [shapeStrokeColor, setShapeStrokeColor] = useState("#cf5b5b");
-  const [shapeFillColor, setShapeFillColor] = useState("#0000ff");
-  const [shapeOpacity, setShapeOpacity] = useState(50);
-  const [shapeStrokeOpacity, setShapeStrokeOpacity] = useState(50);
-  const [shapeFillOpacity, setShapeFillOpacity] = useState(50);
-  const [shapeThickness, setShapeThickness] = useState(2);
+  const [shapeStrokeColor, setShapeStrokeColor] = useState("#000000");
+  const [shapeFillColor, setShapeFillColor] = useState("transparent");
+  const [shapeOpacity, setShapeOpacity] = useState(100);
+  const [shapeStrokeOpacity, setShapeStrokeOpacity] = useState(100);
+  const [shapeFillOpacity, setShapeFillOpacity] = useState(100);
+  const [shapeThickness, setShapeThickness] = useState(8);
 
   const buildToolOptions = useCallback<BuildToolOptionsFn>(
     (toolId, extras) => {
@@ -189,7 +191,10 @@ export const useAnnotationStyleState = (
             color: shapeStrokeColor,
             strokeColor: shapeStrokeColor,
             opacity: shapeStrokeOpacity / 100,
-            borderWidth: shapeThickness,
+            // The arrowhead is drawn at 9x the line width, so the shape
+            // thickness makes it oversized.
+            borderWidth:
+              toolId === "lineArrow" ? ARROW_LINE_WIDTH : shapeThickness,
             ...metadata,
           };
         case "stamp": {

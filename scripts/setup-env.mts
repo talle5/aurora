@@ -13,8 +13,8 @@
  * Why .mts (and not .ts)?
  *   This script needs `import.meta.url` to resolve paths relative to itself,
  *   because Task invokes it from the workspace root (frontend/) but the .env
- *   files live one level deeper at frontend/editor/. `import.meta` is only
- *   valid in ESM output; `editor/scripts/tsconfig.json` extends the editor
+ *   files live one level deeper at frontend/. `import.meta` is only
+ *   valid in ESM output; `scripts/tsconfig.json` extends the editor
  *   tsconfig which uses `module: node16`, treating plain .ts as CommonJS
  *   (TS1470 error on `import.meta`). The .mts extension explicitly marks
  *   the file as ESM, which tsx already runs at runtime anyway.
@@ -24,7 +24,7 @@ import { existsSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
-// .env files live next to the editor's vite.config.ts (frontend/editor/).
+// .env files live next to the editor's vite.config.ts (frontend/).
 // Resolve relative to this script regardless of where the build was invoked.
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const root = resolve(scriptDir, "..");
@@ -35,7 +35,7 @@ const isSaas = args.includes("--saas");
 function template(parent: string): string {
   return [
     "###############################################################################",
-    `# Local overrides for \`frontend/editor/${parent}\``,
+    `# Local overrides for \`frontend/${parent}\``,
     "# Put API keys and machine-specific settings here. Any variable defined here",
     `# takes precedence over the committed \`${parent}\``,
     "###############################################################################",

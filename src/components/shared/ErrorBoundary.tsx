@@ -1,6 +1,7 @@
 import React from "react";
 import { Text, Stack } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
+import i18n from "i18next";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -88,8 +89,8 @@ export default class ErrorBoundary extends React.Component<
             margin: "0 auto",
           }}
         >
-          <Text size="lg" fw={500} c="red">
-            Something went wrong
+          <Text size="lg" fw={500} c="var(--color-red-dark)">
+            {i18n.t("errorBoundary.title", "Something went wrong")}
           </Text>
           {process.env.NODE_ENV === "development" && this.state.error && (
             <>
@@ -117,7 +118,7 @@ export default class ErrorBoundary extends React.Component<
                     style={{
                       fontSize: "0.75rem",
                       overflow: "auto",
-                      backgroundColor: "#f5f5f5",
+                      backgroundColor: "var(--c-surface-sunken)",
                       padding: "1rem",
                       borderRadius: "4px",
                       maxHeight: "300px",
@@ -134,7 +135,7 @@ export default class ErrorBoundary extends React.Component<
             variant="secondary"
             style={{ marginTop: "var(--mantine-spacing-md)" }}
           >
-            Try Again
+            {i18n.t("errorBoundary.tryAgain", "Try Again")}
           </Button>
         </Stack>
       );

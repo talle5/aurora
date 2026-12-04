@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import auditService, { AuditFilters } from "@app/services/auditService";
+import auditService, { AuditFilters } from "@editor/services/auditService";
 
 /**
  * Shared hook for managing audit filters across components
@@ -38,7 +38,10 @@ export function useAuditFilters(
     }
   }, [loginEnabled]);
 
-  const handleFilterChange = (key: keyof AuditFilters, value: any) => {
+  const handleFilterChange = <K extends keyof AuditFilters>(
+    key: K,
+    value: AuditFilters[K],
+  ) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
   };
 

@@ -4,13 +4,14 @@ import {
   PDFPage,
   ProcessingConfig,
   ProcessingMetrics,
-} from "@app/types/processing";
-import { ProcessingCache } from "@app/services/processingCache";
-import { FileHasher } from "@app/utils/fileHash";
-import { FileAnalyzer } from "@app/services/fileAnalyzer";
-import { ProcessingErrorHandler } from "@app/services/processingErrorHandler";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { createQuickKey } from "@app/types/fileContext";
+} from "@editor/types/processing";
+import type { PDFPageProxy } from "pdfjs-dist";
+import { ProcessingCache } from "@editor/services/processingCache";
+import { FileHasher } from "@editor/utils/fileHash";
+import { FileAnalyzer } from "@editor/services/fileAnalyzer";
+import { ProcessingErrorHandler } from "@editor/services/processingErrorHandler";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import { createQuickKey } from "@editor/types/fileContext";
 
 export class EnhancedPDFProcessingService {
   private static instance: EnhancedPDFProcessingService;
@@ -415,7 +416,7 @@ export class EnhancedPDFProcessingService {
    * Render a page thumbnail with specified quality
    */
   private async renderPageThumbnail(
-    page: any,
+    page: PDFPageProxy,
     quality: "low" | "medium" | "high",
   ): Promise<string> {
     const scales = { low: 0.2, medium: 0.5, high: 0.8 }; // Reduced low quality for page editor
@@ -431,7 +432,7 @@ export class EnhancedPDFProcessingService {
       throw new Error("Could not get canvas context");
     }
 
-    await page.render({ canvasContext: context, viewport }).promise;
+    await page.render({ canvasContext: context, viewport, canvas }).promise;
     return canvas.toDataURL("image/jpeg", 0.8); // Use JPEG for better compression
   }
 

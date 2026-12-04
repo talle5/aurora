@@ -1,39 +1,52 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useFileState } from "@app/contexts/FileContext";
-import { useViewScopedFiles } from "@app/hooks/tools/shared/useViewScopedFiles";
-import { createToolFlow } from "@app/components/tools/shared/createToolFlow";
-import ConvertSettings from "@app/components/tools/convert/ConvertSettings";
-import { useConvertParameters } from "@app/hooks/tools/convert/useConvertParameters";
-import { useConvertOperation } from "@app/hooks/tools/convert/useConvertOperation";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
+import { useEndpointEnabled } from "@editor/hooks/useEndpointConfig";
+import { useAllFiles, useFileSelection } from "@editor/contexts/FileContext";
+import { useViewScopedFiles } from "@editor/hooks/tools/shared/useViewScopedFiles";
+import { detectFileExtension } from "@editor/utils/fileUtils";
+import { isImageFormat } from "@editor/utils/convertUtils";
+
+import { createToolFlow } from "@editor/components/tools/shared/createToolFlow";
+
+import ConvertSettings from "@editor/components/tools/convert/ConvertSettings";
+
+import { useConvertParameters } from "@editor/hooks/tools/convert/useConvertParameters";
+import { useConvertOperation } from "@editor/hooks/tools/convert/useConvertOperation";
+import { BaseToolProps, ToolComponent } from "@editor/types/tool";
 
 const Convert = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
   const { t } = useTranslation();
-  const { selectors } = useFileState();
-  const activeFiles = selectors.getFiles();
+  const { files: activeFiles } = useAllFiles();
+  const { setSelectedFiles } = useFileSelection();
   const selectedFiles = useViewScopedFiles();
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Selecting a source format narrows the working selection to the loaded files that match it. This
+  // is an editor convenience; ConvertSettings itself is FileContext-free so it can also render in
+  // the automation and pipeline surfaces, which have no loaded files.
+  const handleSourceFormatSelected = (fromExtension: string) => {
+    if (activeFiles.length === 0) {
+      setSelectedFiles([]);
+      return;
+    }
+    const matching = activeFiles.filter((file) => {
+      const ext = detectFileExtension(file.name);
+      if (fromExtension === "any") return true;
+      if (fromExtension === "image") return isImageFormat(ext);
+      return ext === fromExtension;
+    });
+    setSelectedFiles(matching.map((file) => file.fileId));
+  };
 
   const convertParams = useConvertParameters();
   const convertOperation = useConvertOperation(convertParams.parameters);
 
-  const { enabled: endpointEnabled, loading: endpointLoading } = { enabled: true, loading: false };
+  const { enabled: endpointEnabled, loading: endpointLoading } =
+    useEndpointEnabled(convertParams.getEndpointName());
 
   // Prevent reset immediately after operation completes (when consumeFiles auto-selects outputs)
   const skipNextSelectionResetRef = useRef(false);
   const previousSelectionRef = useRef<string>("");
 
-  const scrollToBottom = () => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({
-        top: scrollContainerRef.current.scrollHeight,
-        behavior: "smooth",
-      });
-    }
-  };
-
-  const hasFiles = selectedFiles.length > 0;
   const hasResults =
     convertOperation.files.length > 0 ||
     convertOperation.downloadUrl !== null ||
@@ -91,18 +104,6 @@ const Convert = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
     convertParams.parameters.toExtension,
   ]);
 
-  useEffect(() => {
-    if (hasFiles) {
-      setTimeout(scrollToBottom, 100);
-    }
-  }, [hasFiles]);
-
-  useEffect(() => {
-    if (hasResults) {
-      setTimeout(scrollToBottom, 100);
-    }
-  }, [hasResults]);
-
   const handleConvert = async () => {
     try {
       await convertOperation.executeOperation(
@@ -137,9 +138,15 @@ const Convert = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
     onPreviewFile?.(null);
   };
 
+  const eligibleFiles =
+    convertOperation.getEligibleFiles?.(
+      convertParams.parameters,
+      selectedFiles,
+    ) ?? selectedFiles;
+
   return createToolFlow({
     files: {
-      selectedFiles,
+      selectedFiles: eligibleFiles,
       isCollapsed: hasResults,
     },
     steps: [
@@ -152,7 +159,8 @@ const Convert = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
             parameters={convertParams.parameters}
             onParameterChange={convertParams.updateParameter}
             getAvailableToExtensions={convertParams.getAvailableToExtensions}
-            selectedFiles={selectedFiles}
+            selectedFiles={eligibleFiles}
+            onSourceFormatSelected={handleSourceFormatSelected}
             disabled={endpointLoading}
           />
         ),

@@ -1,59 +1,65 @@
+import { usePdfAccess } from "@editor/hooks/usePdfAccess";
+import { pdfAllows } from "@editor/services/pdfPermissions";
+
+import { PdfPermissionFlag } from "@embedpdf/models";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
-import { Group, Loader, Progress, Stack, Text } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import { SegmentedControl } from "@app/ui/SegmentedControl";
+import { createPortal } from "react-dom";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import { Icon } from "@editor/ui/Icon";
 import {
   clearFilesPageReturnRoute,
   getFilesPageReturnRoute,
   subscribeFilesPageReturnRoute,
-} from "@app/components/filesPage/filesPageReturnRoute";
-import { useWorkbenchBar } from "@app/contexts/WorkbenchBarContext";
+} from "@editor/components/filesPage/filesPageReturnRoute";
+import { useWorkbenchBar } from "@editor/contexts/WorkbenchBarContext";
 import {
-  useFileState,
+  useAllFiles,
   useFileSelection,
   useFileActions,
-} from "@app/contexts/FileContext";
-import { isStirlingFile } from "@app/types/fileContext";
-import { useFileActionTerminology } from "@app/hooks/useFileActionTerminology";
-import { useFileActionIcons } from "@app/hooks/useFileActionIcons";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
-import { useNavigationState } from "@app/contexts/NavigationContext";
-import { ViewerContext, useViewer } from "@app/contexts/ViewerContext";
-import { WorkbenchType, isBaseWorkbench } from "@app/types/workbench";
-import { Tooltip } from "@app/components/shared/Tooltip";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import ViewerShareButton from "@app/components/viewer/ViewerShareButton";
-import { useSharingEnabled } from "@app/hooks/useSharingEnabled";
-import { usePolicyFileBadges } from "@app/hooks/usePolicyFileBadges";
+} from "@editor/contexts/FileContext";
+import { isStirlingFile } from "@editor/types/fileContext";
+import { useFileActionTerminology } from "@editor/hooks/useFileActionTerminology";
+import { useFileActionIcons } from "@editor/hooks/useFileActionIcons";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
+import { ViewerContext, useViewer } from "@editor/contexts/ViewerContext";
+import { WorkbenchType, isBaseWorkbench } from "@editor/types/workbench";
+import SuperSearch from "@editor/components/shared/superSearch/SuperSearch";
+import { useEditorSearchScopes } from "@editor/hooks/useSuperSearch";
+import { useTitleBarStrip } from "@editor/contexts/TitleBarStripContext";
+import ViewerShareButton from "@editor/components/viewer/ViewerShareButton";
+import { useSharingEnabled } from "@editor/hooks/useSharingEnabled";
+import { usePolicyFileBadges } from "@editor/hooks/usePolicyFileBadges";
 import {
   POLICY_IN_FLIGHT_STATUSES,
   usePolicyRuns,
-} from "@app/components/policies/policyRunStore";
-import { downloadFileWithPolicy as downloadFile } from "@app/services/exportWithPolicy";
-import { enforceExportPolicies } from "@app/services/policyExport";
-import { downloadFile as downloadRaw } from "@app/services/downloadService";
-import { alert as showAlert } from "@app/components/toast";
+} from "@editor/components/policies/policyRunStore";
 import {
   WorkbenchBarButtonConfig,
   WorkbenchBarRenderContext,
   WorkbenchBarSection,
-} from "@app/types/workbenchBar";
-import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
-import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
-import CloseIcon from "@mui/icons-material/Close";
-import PrintIcon from "@mui/icons-material/Print";
-import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
-import "@app/components/shared/WorkbenchBar.css";
+} from "@editor/types/workbenchBar";
+import WorkbenchBarDesktopActions from "@editor/components/shared/workbenchBar/WorkbenchBarDesktopActions";
+import WorkbenchBarMobileActions from "@editor/components/shared/workbenchBar/WorkbenchBarMobileActions";
+import WorkbenchBarToolbarHandle from "@editor/components/shared/workbenchBar/WorkbenchBarToolbarHandle";
+import { renderWithTooltip } from "@editor/components/shared/workbenchBar/workbenchBarTooltip";
+import { WorkbenchBarActionsProps } from "@editor/components/shared/workbenchBar/types";
+import { useIsMobile, useIsPhone } from "@editor/hooks/useIsMobile";
+import "@editor/components/shared/WorkbenchBar.css";
+import { NotificationBell } from "@editor/components/notifications/NotificationBell";
+import { useWorkbenchSave } from "@editor/hooks/useWorkbenchSave";
+import { useSaveButton } from "@editor/components/shared/workbenchBar/useSaveButton";
 
 const SECTION_ORDER: WorkbenchBarSection[] = ["top", "middle", "bottom"];
 
@@ -67,33 +73,23 @@ interface WorkbenchBarProps {
   currentView: WorkbenchType;
   setCurrentView: (view: WorkbenchType) => void;
   hasFiles: boolean;
-}
-
-function renderWithTooltip(
-  node: React.ReactNode,
-  tooltip: React.ReactNode | undefined,
-) {
-  if (!tooltip) return node;
-  return (
-    <Tooltip
-      content={tooltip}
-      position="bottom"
-      offset={6}
-      arrow
-      portalTarget={typeof document !== "undefined" ? document.body : undefined}
-    >
-      <div className="workbench-bar-tooltip-wrapper">{node}</div>
-    </Tooltip>
-  );
+  /** Whether the viewer's tool row is currently retracted. */
+  viewerToolbarCollapsed?: boolean;
+  /** Setter for the viewer tool-row retract state (owned by Workbench). */
+  onCollapseViewerToolbar?: (collapsed: boolean) => void;
 }
 
 export default function WorkbenchBar({
   currentView,
   setCurrentView,
   hasFiles,
+  viewerToolbarCollapsed = false,
+  onCollapseViewerToolbar,
 }: WorkbenchBarProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const strip = useTitleBarStrip();
+  const searchScopes = useEditorSearchScopes();
   const returnRoute = useSyncExternalStore(
     subscribeFilesPageReturnRoute,
     getFilesPageReturnRoute,
@@ -105,40 +101,78 @@ export default function WorkbenchBar({
     clearFilesPageReturnRoute();
     navigate(target);
   }, [returnRoute, navigate]);
-  const { buttons, actions, allButtonsDisabled } = useWorkbenchBar();
-  const {
-    pageEditorFunctions,
-    toolPanelMode,
-    leftPanelView,
-    customWorkbenchViews,
-  } = useToolWorkflow();
-  const { selectedTool } = useNavigationState();
+  const { buttons, actions, allButtonsDisabled, viewFileActions } =
+    useWorkbenchBar();
+  const { toolPanelMode, leftPanelView, customWorkbenchViews } =
+    useToolWorkflow();
   const isCustomView = !isBaseWorkbench(currentView);
+  const isViewer = currentView === "viewer";
+
+  // Which view's label is expanded, held back until the new view has mounted
+  const [openView, setOpenView] = useState(currentView);
+  useEffect(() => {
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => setOpenView(currentView), {
+        timeout: 400,
+      });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const frame = requestAnimationFrame(() => setOpenView(currentView));
+    return () => cancelAnimationFrame(frame);
+  }, [currentView]);
+
+  // Publish each view label's natural width as --view-label-w so the open width
+  // animates to an exact length (see WorkbenchBar.css). A ResizeObserver keeps
+  // it current across font load, zoom and language change.
+  const labelSizeObserver = useMemo(
+    () =>
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              const span = entry.target;
+              if (span instanceof HTMLElement) {
+                span.parentElement?.style.setProperty(
+                  "--view-label-w",
+                  `${Math.ceil(span.getBoundingClientRect().width)}px`,
+                );
+              }
+            }
+          }),
+    [],
+  );
+  useEffect(() => () => labelSizeObserver?.disconnect(), [labelSizeObserver]);
+  const measureViewLabel = useCallback(
+    (span: HTMLSpanElement | null) => {
+      if (!span) return;
+      span.parentElement?.style.setProperty(
+        "--view-label-w",
+        `${Math.ceil(span.getBoundingClientRect().width)}px`,
+      );
+      labelSizeObserver?.observe(span);
+    },
+    [labelSizeObserver],
+  );
   const disableForFullscreen =
     toolPanelMode === "fullscreen" && leftPanelView === "toolPicker";
   const terminology = useFileActionTerminology();
   const icons = useFileActionIcons();
   const { sharingEnabled } = useSharingEnabled();
   const viewerContext = React.useContext(ViewerContext);
+  const isMobile = useIsMobile();
+  // Below this width the rail, and the bell it carries, is hidden.
+  const isPhone = useIsPhone();
+  const [mobileToolsExpanded, setMobileToolsExpanded] = useState(false);
 
-  const { selectors } = useFileState();
-  const { selectedFiles, selectedFileIds } = useFileSelection();
+  const { selectedFileIds } = useFileSelection();
   const { actions: fileActions } = useFileActions();
-  const activeFiles = selectors.getFiles();
+  const { files: activeFiles } = useAllFiles();
   const { activeFileId, setActiveFileId } = useViewer();
   const policyFileBadges = usePolicyFileBadges();
+  const workbenchSave = useWorkbenchSave();
   // Block print/export while any file the export would touch is under active
-  // policy enforcement: the viewer exports its active file, every other view
-  // exports the selection (or all files when nothing is selected).
-  const exportTargetIds: string[] =
-    currentView === "viewer"
-      ? activeFileId
-        ? [activeFileId]
-        : []
-      : selectedFileIds.length > 0
-        ? selectedFileIds
-        : activeFiles.filter(isStirlingFile).map((f) => f.fileId);
-  const enforcingFileId = exportTargetIds.find((id) =>
+  // policy enforcement.
+  const enforcingFileId = workbenchSave.targetIds.find((id) =>
     (policyFileBadges.get(id) ?? []).some((p) => p.enforcing),
   );
   const policyEnforcing = enforcingFileId != null;
@@ -154,45 +188,26 @@ export default function WorkbenchBar({
     enforcingRun?.currentStep != null && enforcingRun.stepCount
       ? Math.round((enforcingRun.currentStep / enforcingRun.stepCount) * 100)
       : undefined;
-  const makeEnforcingTooltip = (action: string): React.ReactNode => (
-    <Stack gap={6} py={2} w={200}>
-      <Group gap={6} wrap="nowrap">
-        <ShieldOutlinedIcon style={{ fontSize: 13 }} />
-        <Text size="xs" fw={600}>
-          {t(
-            "policy.blockingAction",
-            "{{action}} blocked while enforcing policy, please wait",
-            { action },
-          )}
-        </Text>
-      </Group>
-      {enforcingProgress != null ? (
-        <Progress
-          w="100%"
-          size="xs"
-          radius="xl"
-          value={enforcingProgress}
-          striped
-          animated
-        />
-      ) : (
-        <Loader size="xs" />
-      )}
-    </Stack>
+  const totalItems = activeFiles.length;
+  const selectedCount = selectedFileIds.length;
+
+  // Registered into the bar's own row rather than the tool row below it. Already
+  // sorted by order when registered.
+  const barRowButtons = useMemo(
+    () =>
+      buttons.filter((btn) => btn.section === "bar" && (btn.visible ?? true)),
+    [buttons],
   );
-  const pageEditorTotalPages = pageEditorFunctions?.totalPages ?? 0;
-  const pageEditorSelectedCount =
-    pageEditorFunctions?.selectedPageIds?.length ?? 0;
 
-  const totalItems = useMemo(() => {
-    if (currentView === "pageEditor") return pageEditorTotalPages;
-    return activeFiles.length;
-  }, [currentView, pageEditorTotalPages, activeFiles.length]);
-
-  const selectedCount = useMemo(() => {
-    if (currentView === "pageEditor") return pageEditorSelectedCount;
-    return selectedFileIds.length;
-  }, [currentView, pageEditorSelectedCount, selectedFileIds.length]);
+  // Beside the view switcher rather than among the actions: what the view is showing
+  // reads as part of the view, not as something to do to it.
+  const barLeadButtons = useMemo(
+    () =>
+      buttons.filter(
+        (btn) => btn.section === "bar-lead" && (btn.visible ?? true),
+      ),
+    [buttons],
+  );
 
   const sectionsWithButtons = useMemo(() => {
     return SECTION_ORDER.map((section) => {
@@ -203,109 +218,38 @@ export default function WorkbenchBar({
     }).filter((entry) => entry.buttons.length > 0);
   }, [buttons]);
 
-  const handleExportAll = useCallback(
-    async (forceNewFile = false) => {
-      if (currentView === "viewer") {
-        const buffer = await viewerContext?.exportActions?.saveAsCopy?.();
-        if (!buffer) return;
-        const fileToExport =
-          selectedFiles.length > 0 ? selectedFiles[0] : activeFiles[0];
-        if (!fileToExport) return;
-        const stub = isStirlingFile(fileToExport)
-          ? selectors.getStirlingFileStub(fileToExport.fileId)
-          : undefined;
-        try {
-          const result = await downloadFile({
-            data: new Blob([buffer], { type: "application/pdf" }),
-            filename: fileToExport.name,
-            localPath: forceNewFile ? undefined : stub?.localFilePath,
-            fileId: stub?.id,
-          });
-          if (!forceNewFile && !result.cancelled && stub && result.savedPath) {
-            fileActions.updateStirlingFileStub(stub.id, {
-              localFilePath: stub.localFilePath ?? result.savedPath,
-              isDirty: false,
-            });
-          }
-        } catch (error) {
-          console.error("[WorkbenchBar] Failed to export viewer file:", error);
-        }
-        return;
-      }
+  const saveButton = useSaveButton({
+    saver: workbenchSave.saver,
+    targets: workbenchSave.targetStubs,
+    singleFile: currentView === "viewer",
+    onSaveLocalCopy: () => void workbenchSave.saveCopy(),
+    fileFor: workbenchSave.viewerFileFor,
+  });
 
-      if (currentView === "pageEditor") {
-        pageEditorFunctions?.onExportAll?.();
-        return;
-      }
-
-      const filesToExport =
-        selectedFiles.length > 0 ? selectedFiles : activeFiles;
-      const stubs = filesToExport.map((file) =>
-        isStirlingFile(file)
-          ? selectors.getStirlingFileStub(file.fileId)
-          : undefined,
-      );
-
-      // Enforce all files in one batch so the toast shows progress across the
-      // whole set (e.g. "report.pdf (2 of 5)") rather than N invisible solo runs.
-      let enforced: File[];
-      try {
-        enforced = await enforceExportPolicies(
-          filesToExport as File[],
-          stubs.map((s) => s?.id),
-        );
-      } catch {
-        enforced = filesToExport as File[];
-        showAlert({
-          alertType: "warning",
-          title: t("policies.enforcement.exportFailureTitle"),
-          body: t("policies.enforcement.exportFailureBody"),
-        });
-      }
-
-      for (let idx = 0; idx < filesToExport.length; idx++) {
-        const file = filesToExport[idx];
-        const stub = stubs[idx];
-        try {
-          const result = await downloadRaw({
-            data: enforced[idx],
-            filename: file.name,
-            localPath: forceNewFile ? undefined : stub?.localFilePath,
-            fileId: stub?.id,
-          });
-          if (result.cancelled) continue;
-          if (!forceNewFile && stub && result.savedPath) {
-            fileActions.updateStirlingFileStub(stub.id, {
-              localFilePath: stub.localFilePath ?? result.savedPath,
-              isDirty: false,
-            });
-          }
-        } catch (error) {
-          console.error(
-            "[WorkbenchBar] Failed to export file:",
-            file.name,
-            error,
-          );
-        }
-      }
-    },
-    [
-      currentView,
-      selectedFiles,
-      activeFiles,
-      pageEditorFunctions,
-      viewerContext,
-      selectors,
-      fileActions,
-    ],
-  );
-
+  const printAccess = usePdfAccess(activeFileId);
+  const canPrint =
+    pdfAllows(printAccess, PdfPermissionFlag.Print) &&
+    pdfAllows(printAccess, PdfPermissionFlag.PrintHighQuality);
+  const printDisabledReason =
+    printAccess?.encrypted && !canPrint
+      ? pdfAllows(printAccess, PdfPermissionFlag.Print)
+        ? t(
+            "encryptedPdfUnlock.lowQualityPrintUnsupported",
+            "This PDF allows low-quality printing only, which this viewer does not support.",
+          )
+        : t(
+            "encryptedPdfUnlock.printRestricted",
+            "Printing is restricted. Verify permissions in Manage protection.",
+          )
+      : undefined;
   const handlePrint = useCallback(() => {
     viewerContext?.printActions?.print?.();
   }, [viewerContext]);
 
   const handleClose = useCallback(async () => {
-    if (currentView === "fileEditor") {
+    if (viewFileActions?.onClose) {
+      viewFileActions.onClose();
+    } else if (currentView === "fileEditor" || currentView === "pageEditor") {
       await fileActions.clearAllFiles();
     } else if (currentView === "viewer") {
       const file =
@@ -330,26 +274,53 @@ export default function WorkbenchBar({
       } else if (countBeforeRemove <= 1) {
         setCurrentView("fileEditor");
       }
-    } else if (currentView === "pageEditor") {
-      pageEditorFunctions?.closePdf?.();
     }
   }, [
     currentView,
+    viewFileActions,
     fileActions,
     activeFiles,
     activeFileId,
     setActiveFileId,
-    pageEditorFunctions,
     setCurrentView,
   ]);
 
   const downloadTooltip = useMemo(() => {
-    if (currentView === "pageEditor")
-      return t("workbenchBar.exportAll", "Export PDF");
     if (currentView === "viewer") return terminology.download;
     if (selectedCount > 0) return terminology.downloadSelected;
     return terminology.downloadAll;
   }, [currentView, selectedCount, t, terminology]);
+
+  const actionsDisabled =
+    totalItems === 0 || allButtonsDisabled || disableForFullscreen;
+
+  // Shared by the mobile overflow menu and the desktop icon cluster so the two
+  // stay in step; each renders the same actions in its own shape.
+  const globalActionProps: WorkbenchBarActionsProps = {
+    currentView,
+    // Save, Save As and Close act on an open document. The library has none: it
+    // lists files, and opening one is what the other views are for.
+    showsFileActions: !isCustomView && currentView !== "myFiles",
+    actionsDisabled,
+    policyEnforcing,
+    downloadLabel: saveButton.label ?? downloadTooltip,
+    downloadIconName: saveButton.icon ?? icons.download,
+    downloadUnsaved: saveButton.unsaved,
+    saveMenu: saveButton.menu,
+    onPrint: canPrint ? handlePrint : undefined,
+    printDisabledReason,
+    onExport: () => void workbenchSave.save(),
+    onClose: handleClose,
+  };
+
+  const toggleMobileTools = useCallback(
+    () => setMobileToolsExpanded((v) => !v),
+    [],
+  );
+  const handleRetractToolbar = useCallback(
+    () => onCollapseViewerToolbar?.(true),
+    [onCollapseViewerToolbar],
+  );
 
   const renderButton = useCallback(
     (btn: WorkbenchBarButtonConfig) => {
@@ -379,7 +350,7 @@ export default function WorkbenchBar({
 
       const ariaLabel =
         btn.ariaLabel ||
-        (typeof btn.tooltip === "string" ? (btn.tooltip as string) : btn.id);
+        (typeof btn.tooltip === "string" ? btn.tooltip : btn.id);
       const buttonNode = (
         <ActionIcon
           variant={isActive ? "primary" : "quiet"}
@@ -403,129 +374,165 @@ export default function WorkbenchBar({
     {
       value: "viewer",
       label: t("workbenchBar.viewer", "Viewer"),
-      icon: <InsertDriveFileOutlinedIcon fontSize="small" />,
+      icon: <Icon name="file" size={20} />,
+    },
+    {
+      value: "pageEditor",
+      label: t("workbenchBar.pageEditor", "Page Editor"),
+      icon: <Icon name="rows-3" size={20} />,
     },
     {
       value: "fileEditor",
       label: t("workbenchBar.activeFiles", "Active Files"),
-      icon: <FolderOutlinedIcon fontSize="small" />,
+      icon: <Icon name="folder" size={20} />,
     },
-    ...(selectedTool === "multiTool"
-      ? [
-          {
-            value: "pageEditor" as WorkbenchType,
-            label: t("workbenchBar.multiTool", "Multi-Tool"),
-            icon: (
-              <LocalIcon
-                icon="dashboard-customize-outline-rounded"
-                width="1rem"
-                height="1rem"
-              />
-            ),
-          },
-        ]
-      : []),
     ...customWorkbenchViews
       .filter((v) => v.data != null)
       .map((v) => ({
         value: v.workbenchId,
         label: v.label,
-        icon: v.icon ?? <InsertDriveFileOutlinedIcon fontSize="small" />,
+        icon: v.icon ?? <Icon name="file" size={20} />,
       })),
   ];
 
+  // Reflow the top row by content width: when the views + globals leave too
+  // little room for a usable search, bump the search to its own row
   const barRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // The strip lays its single row out itself; search isn't in the inline bar
+    // to measure, so there's nothing to reflow.
+    if (strip.enabled) return;
     const bar = barRef.current;
     if (!bar) return;
-
+    const MIN_SEARCH_WIDTH = 320;
     const measure = () => {
       const viewsEl = bar.querySelector<HTMLElement>(".workbench-bar-views");
       const globalsEl = bar.querySelector<HTMLElement>(
         ".workbench-bar-globals",
       );
-      const centerEl = bar.querySelector<HTMLElement>(".workbench-bar-center");
-
       const viewsWidth = viewsEl?.offsetWidth ?? 0;
       const globalsWidth = globalsEl?.offsetWidth ?? 0;
-      const centerChildren = centerEl
-        ? (Array.from(centerEl.children) as HTMLElement[])
-        : [];
-      const centerWidth =
-        centerChildren.reduce((sum, el) => sum + el.offsetWidth, 0) +
-        Math.max(0, centerChildren.length - 1) * 2; // gap: 2px
-
-      const needed = viewsWidth + centerWidth + globalsWidth + 24; // 24px bar padding
-      bar.dataset.wrapped = String(needed > bar.clientWidth);
+      // clientWidth minus the two side clusters, the bar's 16px h-padding and
+      // the two 8px column gaps flanking the search.
+      const available = bar.clientWidth - viewsWidth - globalsWidth - 16 - 16;
+      const wrapped = available < MIN_SEARCH_WIDTH;
+      bar.dataset.wrapped = String(wrapped);
+      // Centre the search on the bar rather than its slot — clamped to the
+      // slot's spare width, because the shift is a transform (no layout) and
+      // an unclamped value would paint the pill over the adjacent cluster.
+      const slotEl = bar.querySelector<HTMLElement>(".workbench-bar-search");
+      const pillEl = slotEl?.querySelector<HTMLElement>(".super-search");
+      const slack = Math.max(
+        0,
+        ((slotEl?.offsetWidth ?? 0) - (pillEl?.offsetWidth ?? 0)) / 2,
+      );
+      const centred = (globalsWidth - viewsWidth) / 2;
+      const offset = Math.min(slack, Math.max(-slack, centred));
+      bar.style.setProperty(
+        "--workbench-bar-search-offset",
+        wrapped ? "0px" : `${offset}px`,
+      );
     };
-
     const ro = new ResizeObserver(measure);
     ro.observe(bar);
+    const viewsEl = bar.querySelector<HTMLElement>(".workbench-bar-views");
+    const globalsEl = bar.querySelector<HTMLElement>(".workbench-bar-globals");
+    if (viewsEl) ro.observe(viewsEl);
+    if (globalsEl) ro.observe(globalsEl);
     measure();
     return () => ro.disconnect();
-  }, []);
+  }, [strip.enabled]);
 
-  return (
-    <div
-      ref={barRef}
-      className="workbench-bar"
-      data-wrapped="true"
-      data-tour="workbench-bar"
-    >
-      {/* Left: optional "Back to My Files" + view switcher */}
-      <div className="workbench-bar-views" data-tour="view-switcher">
-        {returnRoute && hasFiles && (
-          <>
-            <Button
-              variant="tertiary"
-              className="workbench-bar-view-btn workbench-bar-back-btn"
-              onClick={handleBackToFiles}
-              aria-label={t(
-                returnRoute.label
-                  ? "filesPage.backToFolder"
-                  : "filesPage.backToMyFiles",
-                returnRoute.label
-                  ? `Back to ${returnRoute.label}`
-                  : "Back to My Files",
-                { folder: returnRoute.label ?? "" },
-              )}
-              leftSection={<ArrowBackIcon style={{ fontSize: "1.1rem" }} />}
-            >
-              <span className="workbench-bar-view-label">
-                {returnRoute.label
-                  ? t("filesPage.backToFolder", "Back to {{folder}}", {
-                      folder: returnRoute.label,
-                    })
-                  : t("filesPage.backToMyFiles", "Back to My Files")}
-              </span>
-            </Button>
+  // Left: optional "Back to File library" + view switcher.
+  const viewsCluster = (
+    <div className="workbench-bar-views" data-tour="view-switcher">
+      {returnRoute && hasFiles && (
+        <>
+          <Button
+            variant="tertiary"
+            className="workbench-bar-view-btn workbench-bar-back-btn"
+            onClick={handleBackToFiles}
+            aria-label={t(
+              returnRoute.label
+                ? "filesPage.backToFolder"
+                : "filesPage.backToMyFiles",
+              returnRoute.label
+                ? `Back to ${returnRoute.label}`
+                : "Back to File library",
+              { folder: returnRoute.label ?? "" },
+            )}
+            leftSection={<Icon name="arrow-left" size={"1.1rem"} />}
+          >
+            <span className="workbench-bar-view-label">
+              {returnRoute.label
+                ? t("filesPage.backToFolder", "Back to {{folder}}", {
+                    folder: returnRoute.label,
+                  })
+                : t("filesPage.backToMyFiles", "Back to File library")}
+            </span>
+          </Button>
+          <div className="workbench-bar-divider" />
+        </>
+      )}
+      {/* Not in the library: it browses files rather than showing one, and the
+          rail is what moves between surfaces. */}
+      {currentView !== "myFiles" && (hasFiles || isCustomView) && (
+        <SegmentedControl<WorkbenchType>
+          className="workbench-bar-views"
+          size="sm"
+          value={currentView}
+          onChange={setCurrentView}
+          variant="secondary"
+          options={viewOptions.map((opt) => ({
+            value: opt.value,
+            label: (
+              <>
+                {opt.icon}
+                <span
+                  className={`workbench-bar-view-label${
+                    opt.value === openView ? " is-open" : ""
+                  }`}
+                >
+                  <span ref={measureViewLabel}>{opt.label}</span>
+                </span>
+              </>
+            ),
+          }))}
+        />
+      )}
+      {barLeadButtons.map((btn) => {
+        const content = renderButton(btn);
+        if (!content) return null;
+        return (
+          <div className="workbench-bar-lead" key={btn.id}>
             <div className="workbench-bar-divider" />
-          </>
-        )}
-        {(hasFiles || isCustomView) && (
-          <SegmentedControl<WorkbenchType>
-            className="workbench-bar-views"
-            size="sm"
-            value={currentView}
-            onChange={setCurrentView}
-            variant="secondary"
-            options={viewOptions.map((opt) => ({
-              value: opt.value,
-              label: (
-                <>
-                  {opt.icon}
-                  <span className="workbench-bar-view-label">{opt.label}</span>
-                </>
-              ),
-            }))}
-          />
-        )}
-      </div>
+            {content}
+          </div>
+        );
+      })}
+    </div>
+  );
 
-      {/* Tool buttons - second row, only rendered when buttons exist */}
-      {sectionsWithButtons.length > 0 && (
-        <div className="workbench-bar-center">
+  // Global super search - always present, even on the homepage.
+  const searchCluster = (
+    <div className="workbench-bar-search">
+      <SuperSearch scopes={searchScopes} />
+    </div>
+  );
+
+  // Tool buttons - second row, only rendered when buttons exist. In the viewer
+  // the row is retractable: a handle on its right edge hides the whole row;
+  // Workbench then shows a tab below the bar to bring it back.
+  const toolRow =
+    sectionsWithButtons.length > 0 && !(isViewer && viewerToolbarCollapsed) ? (
+      <div
+        className={`workbench-bar-center${
+          isMobile && mobileToolsExpanded
+            ? " workbench-bar-center--expanded"
+            : ""
+        }`}
+      >
+        <div className="workbench-bar-center-scroll">
           {sectionsWithButtons.map(
             ({ section, buttons: sectionButtons }, idx) => (
               <React.Fragment key={section}>
@@ -543,126 +550,91 @@ export default function WorkbenchBar({
             ),
           )}
         </div>
+        <WorkbenchBarToolbarHandle
+          isMobile={isMobile}
+          expanded={mobileToolsExpanded}
+          onToggleExpanded={toggleMobileTools}
+          onRetract={
+            isViewer && onCollapseViewerToolbar
+              ? handleRetractToolbar
+              : undefined
+          }
+        />
+      </div>
+    ) : null;
+
+  // Right: global buttons - export group left, close anchored right.
+  const globalsCluster = (
+    <div className="workbench-bar-globals">
+      {/* A view's own controls, ahead of the globals every view shares. */}
+      {barRowButtons.map((btn) => {
+        const content = renderButton(btn);
+        if (!content) return null;
+        return (
+          <div key={btn.id} className="workbench-bar-action-wrapper">
+            {content}
+          </div>
+        );
+      })}
+      {barRowButtons.length > 0 && (
+        <div className="workbench-bar-divider workbench-bar-globals-sep" />
+      )}
+      {/* Share (viewer only; opens the same modal as My Files "Manage sharing") */}
+      {currentView === "viewer" && sharingEnabled && (
+        <ViewerShareButton disabled={actionsDisabled} />
       )}
 
-      {/* Right: Global buttons - export group left, close anchored right */}
-      <div className="workbench-bar-globals">
-        {/* Share (viewer only; opens the same modal as My Files "Manage sharing") */}
-        {currentView === "viewer" && sharingEnabled && (
-          <ViewerShareButton
-            disabled={
-              totalItems === 0 || allButtonsDisabled || disableForFullscreen
-            }
-          />
-        )}
-
-        {/* Print */}
-        {currentView === "viewer" &&
-          renderWithTooltip(
-            <ActionIcon
-              variant="tertiary"
-              hover={false}
-              className="workbench-bar-action-icon"
-              onClick={handlePrint}
-              disabled={
-                totalItems === 0 ||
-                allButtonsDisabled ||
-                disableForFullscreen ||
-                policyEnforcing
-              }
-              aria-label={t("workbenchBar.print", "Print PDF")}
-            >
-              <PrintIcon sx={{ fontSize: "1rem" }} />
-            </ActionIcon>,
-            policyEnforcing
-              ? makeEnforcingTooltip(t("workbenchBar.print", "Print PDF"))
-              : t("workbenchBar.print", "Print PDF"),
-          )}
-
-        {/* Download (file-level action — not relevant in custom views) */}
-        {!isCustomView &&
-          renderWithTooltip(
-            <ActionIcon
-              variant="tertiary"
-              hover={false}
-              className="workbench-bar-action-icon"
-              onClick={() => handleExportAll()}
-              disabled={
-                disableForFullscreen ||
-                totalItems === 0 ||
-                allButtonsDisabled ||
-                policyEnforcing
-              }
-              aria-label={downloadTooltip}
-            >
-              <LocalIcon
-                icon={icons.downloadIconName}
-                width="1rem"
-                height="1rem"
-              />
-            </ActionIcon>,
-            policyEnforcing
-              ? makeEnforcingTooltip(downloadTooltip)
-              : downloadTooltip,
-          )}
-
-        {/* Save As */}
-        {!isCustomView &&
-          icons.saveAsIconName &&
-          renderWithTooltip(
-            <ActionIcon
-              variant="tertiary"
-              hover={false}
-              className="workbench-bar-action-icon"
-              onClick={() => handleExportAll(true)}
-              disabled={
-                disableForFullscreen ||
-                totalItems === 0 ||
-                allButtonsDisabled ||
-                policyEnforcing
-              }
-              aria-label={t("workbenchBar.saveAs", "Save As")}
-            >
-              <LocalIcon
-                icon={icons.saveAsIconName}
-                width="1rem"
-                height="1rem"
-              />
-            </ActionIcon>,
-            policyEnforcing
-              ? makeEnforcingTooltip(t("workbenchBar.saveAs", "Save As"))
-              : t("workbenchBar.saveAs", "Save As"),
-          )}
-
-        {/* Separator: export group | close */}
-        {!isCustomView && (
+      {isMobile ? (
+        <WorkbenchBarMobileActions {...globalActionProps} />
+      ) : (
+        <WorkbenchBarDesktopActions
+          {...globalActionProps}
+          enforcingProgress={enforcingProgress}
+        />
+      )}
+      {isPhone && (
+        <>
+          {/* Last in the globals, so it is the rightmost control. */}
           <div className="workbench-bar-divider workbench-bar-globals-sep" />
-        )}
+          <NotificationBell />
+        </>
+      )}
+    </div>
+  );
 
-        {/* Close (context-aware: close all / close viewer file / close page editor) */}
-        {!isCustomView &&
-          renderWithTooltip(
-            <ActionIcon
-              variant="tertiary"
-              hover={false}
-              className="workbench-bar-action-icon"
-              onClick={handleClose}
-              disabled={
-                totalItems === 0 || allButtonsDisabled || disableForFullscreen
-              }
-              aria-label={
-                currentView === "fileEditor"
-                  ? t("workbenchBar.closeAll", "Close All")
-                  : t("workbenchBar.closePdf", "Close PDF")
-              }
-            >
-              <CloseIcon sx={{ fontSize: "1rem" }} />
-            </ActionIcon>,
-            currentView === "fileEditor"
-              ? t("workbenchBar.closeAll", "Close All")
-              : t("workbenchBar.closePdf", "Close PDF"),
-          )}
-      </div>
+  // With a title-bar strip, the top row lives in it: portal the view switcher and
+  // globals into its slots, keep the tool row inline, and leave search to the
+  // strip (which owns the single SuperSearch instance).
+  if (strip.enabled) {
+    return (
+      <>
+        {strip.viewsSlot && createPortal(viewsCluster, strip.viewsSlot)}
+        {strip.globalsSlot && createPortal(globalsCluster, strip.globalsSlot)}
+        {toolRow && (
+          <div
+            ref={barRef}
+            className="workbench-bar"
+            data-wrapped="false"
+            data-portaled="true"
+          >
+            {toolRow}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div
+      ref={barRef}
+      className="workbench-bar"
+      data-wrapped="false"
+      data-tour="workbench-bar"
+    >
+      {viewsCluster}
+      {searchCluster}
+      {toolRow}
+      {globalsCluster}
     </div>
   );
 }

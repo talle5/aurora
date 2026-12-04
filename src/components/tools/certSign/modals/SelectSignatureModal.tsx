@@ -1,16 +1,13 @@
 import { Modal, Stack, Text, Group, Box } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 import { useTranslation } from "react-i18next";
 import {
   useSavedSignatures,
   SavedSignature,
-} from "@app/hooks/tools/sign/useSavedSignatures";
-import DrawIcon from "@mui/icons-material/Draw";
-import TextFieldsIcon from "@mui/icons-material/TextFields";
-import ImageIcon from "@mui/icons-material/Image";
-import CloseIcon from "@mui/icons-material/Close";
-
+} from "@editor/hooks/tools/sign/useSavedSignatures";
+import { Icon } from "@editor/ui/Icon";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 interface SelectSignatureModalProps {
   opened: boolean;
   onClose: () => void;
@@ -58,6 +55,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
               textOverflow: "ellipsis",
               maxWidth: "100%",
             }}
+            className={privateContentClassName}
           >
             {sig.signerName}
           </Text>
@@ -82,6 +80,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
         <Box
           component="img"
           src={sig.dataUrl}
+          className={privateContentClassName}
           alt={
             sig.label ||
             t("certSign.collab.signRequest.saved.defaultLabel", "Signature")
@@ -151,7 +150,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
                     )}
                     style={{ margin: "0 6px" }}
                   >
-                    <CloseIcon sx={{ fontSize: "1rem" }} />
+                    <Icon name="x" size={"1rem"} />
                   </ActionIcon>
                 </Group>
               ))}
@@ -173,7 +172,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
         <Group grow>
           <Button
             variant="secondary"
-            leftSection={<DrawIcon />}
+            leftSection={<Icon name="pen-tool" />}
             onClick={() => {
               onCreateNew("canvas");
               onClose();
@@ -183,7 +182,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
           </Button>
           <Button
             variant="secondary"
-            leftSection={<TextFieldsIcon />}
+            leftSection={<Icon name="type" />}
             onClick={() => {
               onCreateNew("text");
               onClose();
@@ -193,7 +192,7 @@ export const SelectSignatureModal: React.FC<SelectSignatureModalProps> = ({
           </Button>
           <Button
             variant="secondary"
-            leftSection={<ImageIcon />}
+            leftSection={<Icon name="image" />}
             onClick={() => {
               onCreateNew("image");
               onClose();

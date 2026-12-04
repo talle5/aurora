@@ -1,15 +1,18 @@
 import { useState, useCallback, useMemo } from "react";
-import { useToolRegistry } from "@app/contexts/ToolRegistryContext";
-import { usePreferences } from "@app/contexts/PreferencesContext";
+import { useToolRegistry } from "@editor/contexts/ToolRegistryContext";
+import { usePreferences } from "@editor/contexts/PreferencesContext";
 import {
+  getAllEndpoints,
+  isComingSoonTool,
   type ToolRegistryEntry,
   type ToolRegistry,
-} from "@app/data/toolsTaxonomy";
-import { useSelfHostedToolAvailability } from "@app/hooks/useSelfHostedToolAvailability";
-import { useSaaSMode } from "@app/hooks/useSaaSMode";
-import { FileId } from "@app/types/file";
-import { ToolId } from "@app/types/toolId";
-import type { EndpointDisableReason } from "@app/types/endpointAvailability";
+} from "@editor/data/toolsTaxonomy";
+import { useMultipleEndpointsEnabled } from "@editor/hooks/useEndpointConfig";
+import { useSelfHostedToolAvailability } from "@editor/hooks/useSelfHostedToolAvailability";
+import { useSaaSMode } from "@editor/hooks/useSaaSMode";
+import { FileId } from "@editor/types/file";
+import { ToolId } from "@editor/types/toolId";
+import type { EndpointDisableReason } from "@editor/types/endpointAvailability";
 
 export type ToolDisableCause =
   | "disabledByAdmin"
@@ -41,6 +44,16 @@ export const useToolManagement = (): ToolManagementResult => {
   const { preferences } = usePreferences();
   const isSaaSMode = useSaaSMode();
 
+  const allEndpoints = useMemo(
+    () => getAllEndpoints(baseRegistry),
+    [baseRegistry],
+  );
+  const {
+    endpointStatus,
+    endpointDetails,
+    loading: endpointsLoading,
+  } = useMultipleEndpointsEnabled(allEndpoints);
+
   const toolEndpointList = useMemo(
     () =>
       (Object.keys(baseRegistry) as ToolId[])
@@ -59,22 +72,88 @@ export const useToolManagement = (): ToolManagementResult => {
   );
   const selfHostedOfflineIds = useSelfHostedToolAvailability(toolEndpointList);
 
-  const isToolAvailable = () => true;
+  const isToolAvailable = useCallback(
+    (toolKey: string): boolean => {
+      // Self-hosted offline check must come before the loading gate:
+      // in self-hosted offline mode endpointsLoading stays true indefinitely
+      // (health check never resolves), so checking it first would wrongly
+      // keep all tools enabled.
+      if (selfHostedOfflineIds.has(toolKey)) return false;
 
-  const deriveToolDisableReason = () => "unknown";
+      // Keep tools enabled while endpoint status is loading (optimistic UX)
+      if (endpointsLoading) return true;
+
+      const tool = baseRegistry[toolKey as ToolId];
+      const endpoints = tool?.endpoints || [];
+
+      if (endpoints.length === 0) return true;
+
+      const hasLocalSupport = endpoints.some(
+        (endpoint: string) => endpointStatus[endpoint] !== false,
+      );
+
+      // In SaaS mode tools without local support can route to the cloud backend
+      if (!hasLocalSupport && isSaaSMode) return true;
+
+      return hasLocalSupport;
+    },
+    [
+      endpointsLoading,
+      endpointStatus,
+      baseRegistry,
+      isSaaSMode,
+      selfHostedOfflineIds,
+    ],
+  );
+
+  const deriveToolDisableReason = useCallback(
+    (toolKey: ToolId): ToolDisableCause => {
+      if (selfHostedOfflineIds.has(toolKey)) {
+        return "selfHostedOffline";
+      }
+
+      const tool = baseRegistry[toolKey];
+      if (!tool) {
+        return "unknown";
+      }
+      const endpoints = tool.endpoints || [];
+      const disabledReasons: EndpointDisableReason[] = endpoints
+        .filter((endpoint) => endpointStatus[endpoint] === false)
+        .map((endpoint) => endpointDetails[endpoint]?.reason ?? "CONFIG");
+
+      if (disabledReasons.some((reason) => reason === "DEPENDENCY")) {
+        return "missingDependency";
+      }
+      if (disabledReasons.some((reason) => reason === "CONFIG")) {
+        return "disabledByAdmin";
+      }
+      if (disabledReasons.length > 0) {
+        return "unknown";
+      }
+      return "unknown";
+    },
+    [baseRegistry, endpointDetails, endpointStatus, selfHostedOfflineIds],
+  );
 
   const toolAvailability = useMemo(() => {
     // Skip computation during loading UNLESS some tools are already known offline.
     // In self-hosted offline mode endpointsLoading never clears, so we must still
     // compute the map to surface the selfHostedOfflineIds set.
-    if (selfHostedOfflineIds.size === 0) {
+    if (endpointsLoading && selfHostedOfflineIds.size === 0) {
       return {};
     }
     const availability: ToolAvailabilityMap = {};
+    (Object.keys(baseRegistry) as ToolId[]).forEach((toolKey) => {
+      const available = isToolAvailable(toolKey);
+      availability[toolKey] = available
+        ? { available: true }
+        : { available: false, reason: deriveToolDisableReason(toolKey) };
+    });
     return availability;
   }, [
     baseRegistry,
     deriveToolDisableReason,
+    endpointsLoading,
     isToolAvailable,
     selfHostedOfflineIds,
   ]);
@@ -89,12 +168,7 @@ export const useToolManagement = (): ToolManagementResult => {
         ? availabilityInfo.available !== false
         : true;
 
-      // Check if tool is "coming soon" (has no component and no link)
-      const isComingSoon =
-        !baseTool.component &&
-        !baseTool.link &&
-        toolKey !== "read" &&
-        toolKey !== "multiTool";
+      const isComingSoon = isComingSoonTool(toolKey, baseTool);
 
       if (preferences.hideUnavailableTools && (!isAvailable || isComingSoon)) {
         return;

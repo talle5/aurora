@@ -1,10 +1,13 @@
 import { SimpleGrid } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { CertSignParameters } from "@app/hooks/tools/certSign/useCertSignParameters";
+import { Button } from "@editor/ui/Button";
+import { CertSignParameters } from "@editor/hooks/tools/certSign/useCertSignParameters";
 
 interface CertificateFormatSettingsProps {
   parameters: CertSignParameters;
-  onParameterChange: (key: keyof CertSignParameters, value: any) => void;
+  onParameterChange: <K extends keyof CertSignParameters>(
+    key: K,
+    value: CertSignParameters[K],
+  ) => void;
   disabled?: boolean;
 }
 

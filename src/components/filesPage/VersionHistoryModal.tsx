@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Center, Loader, Modal, Text } from "@mantine/core";
+import { Icon } from "@editor/ui/Icon";
+import { Center, Group, Loader, Modal, Text } from "@mantine/core";
 
-import type { FileId } from "@app/types/file";
-import type { StirlingFileStub } from "@app/types/fileContext";
-import { fileStorage } from "@app/services/fileStorage";
-import { useFileActions } from "@app/contexts/file/fileHooks";
-import { useNavigationActions } from "@app/contexts/NavigationContext";
-import { useIndexedDBRevision } from "@app/contexts/IndexedDBContext";
-import { VersionTimeline } from "@app/components/filesPage/VersionTimeline";
+import type { FileId } from "@editor/types/file";
+import type { StirlingFileStub } from "@editor/types/fileContext";
+import { fileStorage } from "@editor/services/fileStorage";
+import { useFileActions } from "@editor/contexts/file/fileHooks";
+import { useNavigationActions } from "@editor/contexts/NavigationContext";
+import { useIndexedDBRevision } from "@editor/contexts/IndexedDBContext";
+import { VersionTimeline } from "@editor/components/filesPage/VersionTimeline";
+import { withLatestCloudOrigins } from "@editor/contexts/file/fileActions";
 
 interface VersionHistoryModalProps {
   opened: boolean;
@@ -71,15 +73,29 @@ export function VersionHistoryModal({
 
   const handleAddToWorkspace = useCallback(
     (ids: FileId[]) => {
-      const stubs = ids
-        .map((id) => stubById(id))
-        .filter((s): s is StirlingFileStub => Boolean(s));
+      const newestFirst = [...chain].sort(
+        (a, b) => (b.versionNumber ?? 1) - (a.versionNumber ?? 1),
+      );
+      const stubs = withLatestCloudOrigins(
+        ids
+          .map((id) => stubById(id))
+          .filter((s): s is StirlingFileStub => Boolean(s)),
+        newestFirst,
+      );
       if (stubs.length === 0) return;
-      void fileActions.addStirlingFileStubs(stubs);
+      for (const stub of stubs)
+        if (
+          stub.cloudOrigin &&
+          stub.cloudOrigin !== stubById(stub.id)?.cloudOrigin
+        )
+          void fileStorage.updateFileMetadata(stub.id, {
+            cloudOrigin: stub.cloudOrigin,
+          });
+      void fileActions.addStirlingFileStubs(stubs, { selectFiles: true });
       navActions.setWorkbench("fileEditor");
       onClose();
     },
-    [stubById, fileActions, navActions, onClose],
+    [chain, stubById, fileActions, navActions, onClose],
   );
 
   const handleRemove = useCallback(
@@ -99,7 +115,18 @@ export function VersionHistoryModal({
       onClose={onClose}
       centered
       size="md"
-      title={t("filesPage.field.versionHistory", "Version journey")}
+      title={
+        <Group gap="xs" align="center">
+          <Icon
+            name="rotate-ccw-clock"
+            size={20}
+            style={{ color: "var(--c-accent-fg, var(--c-primary))" }}
+          />
+          <Text fw={600} size="md" c="var(--c-text)">
+            {t("filesPage.field.versionHistory", "Version journey")}
+          </Text>
+        </Group>
+      }
     >
       {loading ? (
         <Center py="lg">
@@ -111,6 +138,7 @@ export function VersionHistoryModal({
           currentId={file.id}
           onAddToWorkspace={handleAddToWorkspace}
           onRemove={handleRemove}
+          hideHeader
         />
       ) : (
         <Text size="sm" c="dimmed" py="sm">

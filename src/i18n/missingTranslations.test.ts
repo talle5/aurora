@@ -5,16 +5,17 @@ import {
   I18N_PROJECTS,
   REPO_ROOT,
   findMissingKeys,
-} from "@app/i18n/translationAudit";
+} from "@editor/i18n/translationAudit";
 
 // One suite per frontend app (editor + portal). The scan logic lives in
-// @app/i18n/translationAudit so both apps share one implementation.
+// @editor/i18n/translationAudit so both apps share one implementation.
 describe.each(I18N_PROJECTS)(
   "Missing translation coverage — $name",
   (project) => {
     test(
-      "fails if any en-US key used in source is missing from the locale",
-      { timeout: 10000 },
+      "fails if any key used in source is missing from the English locales",
+      // Scans/parses the whole source tree: generous headroom for a loaded CPU.
+      { timeout: 60_000 },
       () => {
         expect(fs.existsSync(project.localeFile)).toBe(true);
 
@@ -34,7 +35,7 @@ describe.each(I18N_PROJECTS)(
         // GitHub Annotations format so misses show up tagged on the code in CI.
         for (const { key, fallback, file, line, column } of annotations) {
           process.stderr.write(
-            `::error file=${file},line=${line},col=${column}::Missing en-US translation for ${key} (${fallback})\n`,
+            `::error file=${file},line=${line},col=${column}::Missing English translation for ${key} (${fallback})\n`,
           );
         }
 

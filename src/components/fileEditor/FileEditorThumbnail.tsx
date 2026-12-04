@@ -1,52 +1,52 @@
 import React, { useState, useCallback, useRef, useMemo } from "react";
 import { Text, Modal, Group, Loader, Stack, Tooltip } from "@mantine/core";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import { Button } from "@app/ui/Button";
-import { useIsMobile } from "@app/hooks/useIsMobile";
-import { alert } from "@app/components/toast";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Button } from "@editor/ui/Button";
+import { useIsMobile } from "@editor/hooks/useIsMobile";
+import { alert } from "@editor/components/toast";
 import { useTranslation } from "react-i18next";
-import { useFileActionTerminology } from "@app/hooks/useFileActionTerminology";
-import { useFileActionIcons } from "@app/hooks/useFileActionIcons";
-import CloseIcon from "@mui/icons-material/Close";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import UnarchiveIcon from "@mui/icons-material/Unarchive";
-import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import LinkIcon from "@mui/icons-material/Link";
-import HistoryIcon from "@mui/icons-material/History";
-import PushPinIcon from "@mui/icons-material/PushPin";
-import LockOpenIcon from "@mui/icons-material/LockOpen";
-import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
-import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
+import { useFileActionTerminology } from "@editor/hooks/useFileActionTerminology";
+import { useFileActionIcons } from "@editor/hooks/useFileActionIcons";
+import { Icon } from "@editor/ui/Icon";
 import {
   draggable,
   dropTargetForElements,
 } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { StirlingFileStub } from "@app/types/fileContext";
+import { StirlingFileStub } from "@editor/types/fileContext";
+import { policyCategoryIcon } from "@editor/components/policies/policyCategoryIcon";
 import {
   PolicyBadges,
   type FileItemPolicyRef,
-} from "@app/components/shared/PolicyBadges";
-import { PolicyEnforcingOverlay } from "@app/components/shared/PolicyEnforcingOverlay";
-import { zipFileService } from "@app/services/zipFileService";
+} from "@editor/components/shared/PolicyBadges";
+import { PolicyEnforcingOverlay } from "@editor/components/shared/PolicyEnforcingOverlay";
+import { zipFileService } from "@editor/services/zipFileService";
 
-import styles from "@app/components/fileEditor/FileEditorThumbnail.module.css";
-import { useFileContext } from "@app/contexts/FileContext";
-import { useFileState } from "@app/contexts/file/fileHooks";
-import { FileId } from "@app/types/file";
-import ToolChain from "@app/components/shared/ToolChain";
+import styles from "@editor/components/fileEditor/FileEditorThumbnail.module.css";
+import { useFileContext } from "@editor/contexts/FileContext";
+import { useFileSelector } from "@editor/contexts/file/fileHooks";
+import { FileId } from "@editor/types/file";
+import ToolChain from "@editor/components/shared/ToolChain";
 import HoverActionMenu, {
   HoverAction,
-} from "@app/components/shared/HoverActionMenu";
-import { downloadFileWithPolicy as downloadFile } from "@app/services/exportWithPolicy";
-import { PrivateContent } from "@app/components/shared/PrivateContent";
-import UploadToServerModal from "@app/components/shared/UploadToServerModal";
-import ShareFileModal from "@app/components/shared/ShareFileModal";
-import { VersionHistoryModal } from "@app/components/filesPage/VersionHistoryModal";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
-import { useFileThumbnail } from "@app/hooks/useFileThumbnail";
-import DocumentThumbnail from "@app/components/shared/filePreview/DocumentThumbnail";
-import { truncateCenter } from "@app/utils/textUtils";
-import { FileEditorStatusDot } from "@app/components/fileEditor/FileEditorStatusDot";
+} from "@editor/components/shared/HoverActionMenu";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
+import { CloseFilesConfirmModal } from "@editor/components/shared/CloseFilesConfirmModal";
+import UploadToServerModal from "@editor/components/shared/UploadToServerModal";
+import ShareFileModal from "@editor/components/shared/ShareFileModal";
+import { VersionHistoryModal } from "@editor/components/filesPage/VersionHistoryModal";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { useAuth } from "@editor/auth/UseSession";
+import { useFileThumbnail } from "@editor/hooks/useFileThumbnail";
+import { usePdfAccess } from "@editor/hooks/usePdfAccess";
+import { Tooltip as StirlingTooltip } from "@editor/components/shared/Tooltip";
+import DocumentThumbnail from "@editor/components/shared/filePreview/DocumentThumbnail";
+import { LARGE_PDF_PARSE_LIMIT } from "@editor/utils/thumbnailUtils";
+import { truncateCenter } from "@editor/utils/textUtils";
+import { FileEditorStatusDot } from "@editor/components/fileEditor/FileEditorStatusDot";
+import type { SaveTarget } from "@editor/services/saveTargets";
+import { SAVES_TO_DISK } from "@editor/services/downloadService";
+import { useToolEligibleFileIds } from "@editor/contexts/ToolFileEligibilityContext";
+import { useDamagedFileRepair } from "@editor/contexts/DamagedFileRepairContext";
 
 interface FileEditorThumbnailProps {
   file: StirlingFileStub;
@@ -60,6 +60,12 @@ interface FileEditorThumbnailProps {
     selectedFileIds: FileId[],
   ) => void;
   onDownloadFile: (fileId: FileId) => void;
+  /** Saves where the toolbar's Save would; false when nothing was saved. */
+  onSaveFile: (fileId: FileId) => Promise<boolean>;
+  /** Unsaved against where Save sends the file. */
+  unsaved?: boolean;
+  /** Set when Save sends this file somewhere other than disk or a download. */
+  saveTarget?: SaveTarget;
   onUnzipFile?: (fileId: FileId) => void;
   toolMode?: boolean;
   isSupported?: boolean;
@@ -72,15 +78,25 @@ const FileEditorThumbnail = ({
   onViewFile,
   onReorderFiles,
   onDownloadFile,
+  onSaveFile,
+  unsaved = false,
+  saveTarget,
   onUnzipFile,
   isSupported = true,
   policies = [],
 }: FileEditorThumbnailProps) => {
   const { t } = useTranslation();
+  const pdfAccess = usePdfAccess(file.id);
+  const eligibleFileIds = useToolEligibleFileIds();
+  const isToolSkipped =
+    eligibleFileIds !== null && !eligibleFileIds.has(file.id);
+  const toolSkipReason = isToolSkipped
+    ? t("files.notIncludedInToolRun", "Not included in this tool run")
+    : undefined;
   const { config } = useAppConfig();
+  const { isAnonymous } = useAuth();
   const terminology = useFileActionTerminology();
   const icons = useFileActionIcons();
-  const DownloadOutlinedIcon = icons.download;
   const {
     pinFile,
     unpinFile,
@@ -89,7 +105,6 @@ const FileEditorThumbnail = ({
     actions: fileActions,
     openEncryptedUnlockPrompt,
   } = useFileContext();
-  const { state, selectors } = useFileState();
   const isMobile = useIsMobile();
 
   const actualFile = useMemo(
@@ -100,7 +115,11 @@ const FileEditorThumbnail = ({
 
   const isZipFile = zipFileService.isZipFileStub(file);
 
-  const hasError = state.ui.errorFileIds.includes(file.id);
+  const hasError = useFileSelector((s) => s.ui.errorFileIds.includes(file.id));
+  const isDamaged = file.processedFile?.isDamaged === true;
+  const damagedRepair = useDamagedFileRepair();
+  const isRepairing = damagedRepair?.repairingFileId === file.id;
+  const repairBusy = damagedRepair?.repairingFileId != null;
   const pageCount = file.processedFile?.totalPages || 0;
   const {
     isEncrypted,
@@ -131,15 +150,8 @@ const FileEditorThumbnail = ({
     return (m?.[1] || "").toUpperCase();
   }, [file.name]);
 
-  const extLower = useMemo(() => {
-    const m = /\.([a-z0-9]+)$/i.exec(file.name ?? "");
-    return (m?.[1] || "").toLowerCase();
-  }, [file.name]);
-
-  const isCBZ = extLower === "cbz";
-  const isCBR = extLower === "cbr";
-
-  const uploadEnabled = config?.storageEnabled === true;
+  // Guests have no server storage to save or share into.
+  const uploadEnabled = config?.storageEnabled === true && !isAnonymous;
   const sharingEnabled =
     uploadEnabled && config?.storageSharingEnabled === true;
   const shareLinksEnabled =
@@ -237,76 +249,60 @@ const FileEditorThumbnail = ({
     onCloseFile(file.id);
     alert({
       alertType: "neutral",
-      title: `Closed ${file.name}`,
+      title: t("fileEditor.closedFile", "Closed {{name}}", { name: file.name }),
+      privateTitle: true,
       expandable: false,
       durationMs: 3500,
     });
     setShowCloseModal(false);
-  }, [file.id, file.name, onCloseFile]);
+  }, [file.id, file.name, onCloseFile, t]);
 
   const handleSaveAndClose = useCallback(async () => {
-    const fileToSave = selectors.getFile(file.id);
-    if (fileToSave) {
-      try {
-        const result = await downloadFile({
-          data: fileToSave,
-          filename: file.name,
-          localPath: file.localFilePath,
-          fileId: file.id,
-        });
-        if (!result.cancelled && result.savedPath) {
-          fileActions.updateStirlingFileStub(file.id, {
-            localFilePath: file.localFilePath ?? result.savedPath,
-            isDirty: false,
-          });
-        } else if (result.cancelled) {
-          setShowCloseModal(false);
-          return;
-        }
-      } catch (error) {
-        console.error(`Failed to save ${file.name}:`, error);
-        alert({
-          alertType: "error",
-          title: "Save failed",
-          body: `Could not save ${file.name}`,
-          expandable: true,
-        });
-        setShowCloseModal(false);
-        return;
-      }
+    if (!(await onSaveFile(file.id))) {
+      setShowCloseModal(false);
+      return;
     }
     onCloseFile(file.id);
     alert({
       alertType: "success",
-      title: `Saved and closed ${file.name}`,
+      title: t("fileEditor.savedAndClosed", "Saved and closed {{name}}", {
+        name: file.name,
+      }),
+      privateTitle: true,
       expandable: false,
       durationMs: 3500,
     });
     setShowCloseModal(false);
-  }, [
-    file.id,
-    file.name,
-    file.localFilePath,
-    onCloseFile,
-    selectors,
-    fileActions,
-  ]);
+  }, [file.id, file.name, onCloseFile, onSaveFile, t]);
 
   const [showVersionHistory, setShowVersionHistory] = useState(false);
 
   const policyEnforcing = policies.some((p) => p.enforcing);
-  // Accent of the policy currently enforcing, so the overlay's icon/spinner match
-  // that policy's badge instead of a fixed blue.
-  const enforcingAccent = policies.find((p) => p.enforcing)?.accentColor;
+  // The overlay swallows clicks, so a run that never settles would leave the card
+  // unusable with no way out. Dismissible, like the viewer's; resets per run.
+  const [enforcingDismissed, setEnforcingDismissed] = useState(false);
+  if (!policyEnforcing && enforcingDismissed) setEnforcingDismissed(false);
+  // The policy currently enforcing, so the overlay's icon/spinner match that
+  // policy's badge instead of a fixed blue.
+  const enforcingPolicy = policies.find((p) => p.enforcing);
+  // A non-blocking run (e.g. classification tagging) — indicated by a small
+  // top-right chip instead of the blocking overlay.
+  const backgroundPolicy = policies.find((p) => p.background && !p.enforcing);
 
   const hoverActions = useMemo<HoverAction[]>(() => {
+    const targetLabel = saveTarget?.saveLabel(file);
+    // A plain "Save" beside the save to another home would read as that save.
+    const downloadLabel =
+      saveTarget && SAVES_TO_DISK
+        ? t("saveFile.menu.saveCopy", "Save a copy...")
+        : terminology.download;
     const uploadLabel = isUploaded
       ? t("fileManager.updateOnServer", "Update on Server")
       : t("fileManager.uploadToServer", "Upload to Server");
     const enforcingTooltip = (action: string): React.ReactNode => (
       <Stack gap={4} py={2} w={180}>
         <Group gap={6} wrap="nowrap">
-          <ShieldOutlinedIcon style={{ fontSize: 13 }} />
+          <Icon name="shield" size={13} />
           <Text size="xs" fw={600}>
             {t(
               "policy.blockingAction",
@@ -321,7 +317,7 @@ const FileEditorThumbnail = ({
     return [
       {
         id: "view",
-        icon: <VisibilityIcon style={{ fontSize: 20 }} />,
+        icon: <Icon name="eye" size={20} />,
         label: t("openInViewer", "Open in Viewer"),
         onClick: (e) => {
           e.stopPropagation();
@@ -329,8 +325,22 @@ const FileEditorThumbnail = ({
         },
       },
       {
+        id: "repair",
+        icon: <Icon name="wrench" size={20} />,
+        label: t("damagedPdf.repair", "Repair"),
+        disabled: policyEnforcing || repairBusy,
+        tooltip: policyEnforcing
+          ? enforcingTooltip(t("damagedPdf.repair", "Repair"))
+          : undefined,
+        onClick: (e) => {
+          e.stopPropagation();
+          damagedRepair?.repair(file.id);
+        },
+        hidden: !isDamaged || !damagedRepair,
+      },
+      {
         id: "pin",
-        icon: <PushPinIcon style={{ fontSize: 20 }} />,
+        icon: <Icon name="pin" size={20} filled={isPinned} />,
         label: isPinned
           ? t("unpin", "Unpin File (replace after tool run)")
           : t("pin", "Pin File (keep active after tool run)"),
@@ -342,7 +352,10 @@ const FileEditorThumbnail = ({
               unpinFile(actualFile);
               alert({
                 alertType: "neutral",
-                title: `Unpinned ${file.name}`,
+                title: t("fileEditor.unpinnedFile", "Unpinned {{name}}", {
+                  name: file.name,
+                }),
+                privateTitle: true,
                 expandable: false,
                 durationMs: 3000,
               });
@@ -350,7 +363,10 @@ const FileEditorThumbnail = ({
               pinFile(actualFile);
               alert({
                 alertType: "success",
-                title: `Pinned ${file.name}`,
+                title: t("fileEditor.pinnedFile", "Pinned {{name}}", {
+                  name: file.name,
+                }),
+                privateTitle: true,
                 expandable: false,
                 durationMs: 3000,
               });
@@ -358,14 +374,29 @@ const FileEditorThumbnail = ({
           }
         },
       },
+      ...(saveTarget && targetLabel
+        ? [
+            {
+              id: "saveToTarget",
+              icon: <Icon name={saveTarget.icon} size={20} />,
+              label: targetLabel,
+              disabled: policyEnforcing || saveTarget.saving === file.id,
+              tooltip: policyEnforcing
+                ? enforcingTooltip(targetLabel)
+                : undefined,
+              onClick: (e: React.MouseEvent) => {
+                e.stopPropagation();
+                void onSaveFile(file.id);
+              },
+            },
+          ]
+        : []),
       {
         id: "download",
-        icon: <DownloadOutlinedIcon style={{ fontSize: 20 }} />,
-        label: terminology.download,
+        icon: <Icon name={icons.download} size={20} />,
+        label: downloadLabel,
         disabled: policyEnforcing,
-        tooltip: policyEnforcing
-          ? enforcingTooltip(terminology.download)
-          : undefined,
+        tooltip: policyEnforcing ? enforcingTooltip(downloadLabel) : undefined,
         onClick: (e) => {
           e.stopPropagation();
           onDownloadFile(file.id);
@@ -375,7 +406,7 @@ const FileEditorThumbnail = ({
         ? [
             {
               id: "upload",
-              icon: <CloudUploadIcon style={{ fontSize: 20 }} />,
+              icon: <Icon name="cloud-upload" size={20} />,
               label: uploadLabel,
               disabled: policyEnforcing,
               tooltip: policyEnforcing
@@ -392,7 +423,7 @@ const FileEditorThumbnail = ({
         ? [
             {
               id: "share",
-              icon: <LinkIcon style={{ fontSize: 20 }} />,
+              icon: <Icon name="link" size={20} />,
               label: t("fileManager.share", "Share"),
               disabled: policyEnforcing,
               tooltip: policyEnforcing
@@ -407,7 +438,7 @@ const FileEditorThumbnail = ({
         : []),
       {
         id: "unzip",
-        icon: <UnarchiveIcon style={{ fontSize: 20 }} />,
+        icon: <Icon name="archive-restore" size={20} />,
         label: t("fileManager.unzip", "Unzip"),
         onClick: (e) => {
           e.stopPropagation();
@@ -415,17 +446,20 @@ const FileEditorThumbnail = ({
             onUnzipFile(file.id);
             alert({
               alertType: "success",
-              title: `Unzipping ${file.name}`,
+              title: t("fileEditor.unzipping", "Unzipping {{name}}", {
+                name: file.name,
+              }),
+              privateTitle: true,
               expandable: false,
               durationMs: 2500,
             });
           }
         },
-        hidden: !isZipFile || !onUnzipFile || isCBZ || isCBR,
+        hidden: !isZipFile || !onUnzipFile,
       },
       {
         id: "versionHistory",
-        icon: <HistoryIcon style={{ fontSize: 20 }} />,
+        icon: <Icon name="rotate-ccw-clock" size={20} />,
         label: t("fileManager.versionHistory", "Version history"),
         onClick: (e) => {
           e.stopPropagation();
@@ -435,7 +469,7 @@ const FileEditorThumbnail = ({
       },
       {
         id: "close",
-        icon: <CloseIcon style={{ fontSize: 20 }} />,
+        icon: <Icon name="x" size={20} />,
         label: t("close", "Close"),
         onClick: (e) => {
           e.stopPropagation();
@@ -450,14 +484,17 @@ const FileEditorThumbnail = ({
     file.name,
     file.versionNumber,
     isZipFile,
-    isCBZ,
-    isCBR,
     isPinned,
+    isDamaged,
+    damagedRepair,
+    repairBusy,
     actualFile,
     terminology,
-    DownloadOutlinedIcon,
     onViewFile,
     onDownloadFile,
+    onSaveFile,
+    saveTarget,
+    file,
     onUnzipFile,
     handleCloseWithConfirmation,
     policyEnforcing,
@@ -499,6 +536,9 @@ const FileEditorThumbnail = ({
       data-testid="file-thumbnail"
       data-tour="file-card-checkbox"
       data-supported={isSupported}
+      data-tool-skipped={isToolSkipped}
+      title={toolSkipReason}
+      aria-description={toolSkipReason}
       className={`${styles.card} select-none`}
       style={{ opacity: isDragging ? 0.9 : 1 }}
       tabIndex={0}
@@ -538,11 +578,47 @@ const FileEditorThumbnail = ({
                 </div>
               )}
 
+              {isDamaged && !hasError && (
+                <div className={styles.errorOverlay}>
+                  <Stack align="center" gap="xs">
+                    <Tooltip
+                      label={t(
+                        "damagedPdf.description",
+                        "This PDF is damaged and can't be opened.",
+                      )}
+                      withArrow
+                    >
+                      <span className={styles.errorPill}>
+                        {t("damagedPdf.label", "Damaged")}
+                      </span>
+                    </Tooltip>
+                    {damagedRepair && (
+                      <Button
+                        size="sm"
+                        className={styles.damagedRepairButton}
+                        loading={isRepairing}
+                        disabled={
+                          policyEnforcing || (repairBusy && !isRepairing)
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          damagedRepair.repair(file.id);
+                        }}
+                      >
+                        {t("damagedPdf.repair", "Repair")}
+                      </Button>
+                    )}
+                  </Stack>
+                </div>
+              )}
+
               {/* Policy enforcement overlay — shown while any policy is in-flight */}
               <PolicyEnforcingOverlay
-                enforcing={policyEnforcing}
+                enforcing={policyEnforcing && !enforcingDismissed}
                 zIndex={2}
-                accentVar={enforcingAccent}
+                onDismiss={() => setEnforcingDismissed(true)}
+                accentVar={enforcingPolicy?.accentColor}
+                policyKey={enforcingPolicy?.id}
               />
 
               {/* Thumbnail image or loading state */}
@@ -552,7 +628,11 @@ const FileEditorThumbnail = ({
                 isEncrypted={isEncrypted}
                 isLoading={
                   !isEncrypted &&
+                  !isDamaged &&
                   !displayThumbnail &&
+                  // No thumbnail is ever produced at/above the parse limit, so
+                  // without this the spinner has no terminal state.
+                  file.size < LARGE_PDF_PARSE_LIMIT &&
                   (isThumbGenerating ||
                     file.type?.startsWith("application/pdf") ||
                     file.type?.startsWith("image/"))
@@ -564,14 +644,36 @@ const FileEditorThumbnail = ({
                 }}
               />
 
+              {backgroundPolicy && (
+                <Tooltip
+                  label={t("policy.badgeRunning", "{{name}} running...", {
+                    name: backgroundPolicy.name,
+                  })}
+                  withArrow
+                >
+                  <span className={styles.thumbBadgesRight}>
+                    <span
+                      className={styles.backgroundPolicyPill}
+                      style={{ color: backgroundPolicy.accentColor }}
+                    >
+                      {policyCategoryIcon(backgroundPolicy.id, 14)}
+                      <Loader size={10} color={backgroundPolicy.accentColor} />
+                    </span>
+                  </span>
+                </Tooltip>
+              )}
+
               {/* Badges — top-left: version, pin, ownership, encrypted */}
               <div className={styles.thumbBadges}>
-                <span className={styles.versionBadgeThumb}>
+                <span
+                  className={styles.versionBadgeThumb}
+                  data-testid="file-version-badge"
+                >
                   v{file.versionNumber}
                 </span>
                 {isPinned && (
                   <span className={styles.pinnedBadge}>
-                    <PushPinIcon style={{ fontSize: 12 }} />
+                    <Icon name="pin" size={12} filled />
                   </span>
                 )}
                 {isSharedFile && !isOwnedOrLocal && (
@@ -599,20 +701,27 @@ const FileEditorThumbnail = ({
                       }}
                       style={{ pointerEvents: "auto" }}
                     >
-                      <LockOpenIcon style={{ fontSize: 12 }} />
+                      <Icon name="lock-open" size={12} />
                     </ActionIcon>
                   </Tooltip>
                 )}
               </div>
 
-              <FileEditorStatusDot file={file} />
+              <FileEditorStatusDot
+                file={file}
+                target={
+                  saveTarget
+                    ? { unsaved, label: saveTarget.statusLabel(unsaved) }
+                    : undefined
+                }
+              />
             </div>
           </div>
           {/* end thumbUnit */}
 
           {/* Drag handle */}
           <span ref={handleRef} className={styles.dragHandle} aria-hidden>
-            <DragIndicatorIcon fontSize="small" />
+            <Icon name="grip-vertical" size={20} />
           </span>
         </div>
 
@@ -631,63 +740,55 @@ const FileEditorThumbnail = ({
           <span className={styles.fileNameText}>
             <PrivateContent>{truncateCenter(file.name, 40)}</PrivateContent>
           </span>
+          {pdfAccess?.encrypted && (
+            <StirlingTooltip
+              content={t(
+                "encryptedPdfUnlock.sessionSuccessBody",
+                "Unlocked for this session. Password protection is retained.",
+              )}
+              position="top"
+              maxWidth={230}
+              arrow
+            >
+              <span
+                className={styles.unlockedIndicator}
+                role="img"
+                aria-label={t(
+                  "encryptedPdfUnlock.sessionSuccessTitle",
+                  "PDF unlocked",
+                )}
+                tabIndex={0}
+                data-no-select
+              >
+                <Icon name="lock-open" size={14} />
+              </span>
+            </StirlingTooltip>
+          )}
           <PolicyBadges policies={policies} className={styles.fileNameBadges} />
         </p>
         <p className={styles.fileMeta}>{metaLine}</p>
       </div>
 
-      {/* Close Confirmation Modal */}
-      <Modal
+      <CloseFilesConfirmModal
         opened={showCloseModal}
-        onClose={handleCancelClose}
-        title={t("confirmClose", "Confirm Close")}
-        centered
-        size="auto"
-      >
-        <Stack gap="md">
-          {file.isDirty && file.localFilePath ? (
-            <>
-              <Text size="md">
-                {t("confirmCloseUnsaved", "This file has unsaved changes.")}
-              </Text>
-              <Text size="sm" c="dimmed" fw={500}>
-                <PrivateContent>{file.name}</PrivateContent>
-              </Text>
-              <Group justify="flex-end" gap="sm">
-                <Button variant="secondary" onClick={handleCancelClose}>
-                  {t("confirmCloseCancel", "Cancel")}
-                </Button>
-                <Button accent="danger" onClick={handleConfirmClose}>
-                  {t("confirmCloseDiscard", "Discard changes and close")}
-                </Button>
-                <Button onClick={handleSaveAndClose}>
-                  {t("confirmCloseSave", "Save and close")}
-                </Button>
-              </Group>
-            </>
-          ) : (
-            <>
-              <Text size="md">
-                {t(
-                  "confirmCloseMessage",
-                  "Are you sure you want to close this file?",
-                )}
-              </Text>
-              <Text size="sm" c="dimmed" fw={500}>
-                <PrivateContent>{file.name}</PrivateContent>
-              </Text>
-              <Group justify="flex-end" gap="sm">
-                <Button variant="secondary" onClick={handleCancelClose}>
-                  {t("confirmCloseCancel", "Cancel")}
-                </Button>
-                <Button accent="danger" onClick={handleConfirmClose}>
-                  {t("confirmCloseConfirm", "Close File")}
-                </Button>
-              </Group>
-            </>
-          )}
-        </Stack>
-      </Modal>
+        message={
+          unsaved
+            ? t("confirmCloseUnsaved", "This file has unsaved changes.")
+            : t(
+                "confirmCloseMessage",
+                "Are you sure you want to close this file?",
+              )
+        }
+        files={[{ id: file.id, name: file.name }]}
+        closeLabel={
+          unsaved
+            ? t("confirmCloseDiscard", "Discard changes and close")
+            : t("confirmCloseConfirm", "Close File")
+        }
+        onClose={handleConfirmClose}
+        onCancel={handleCancelClose}
+        onSave={unsaved ? handleSaveAndClose : undefined}
+      />
 
       {/* Shared edit notice modal */}
       <Modal

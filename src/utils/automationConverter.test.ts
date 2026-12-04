@@ -1,9 +1,10 @@
+// @vitest-environment node
 /**
  * Unit tests for automationConverter import/export round-tripping.
  */
 
 import { describe, test, expect } from "vitest";
-import { expectConsole } from "@app/testing/failOnConsole";
+import { expectConsole } from "@editor/tests/failOnConsole";
 import {
   convertToAutomationConfig,
   convertToFolderScanningConfig,
@@ -11,9 +12,9 @@ import {
   parseAutomationConfigJson,
   parseAutomationFile,
   parseFolderScanningConfig,
-} from "@app/utils/automationConverter";
-import { AutomationConfig } from "@app/types/automation";
-import type { ToolRegistry } from "@app/data/toolsTaxonomy";
+} from "@editor/utils/automationConverter";
+import { AutomationConfig } from "@editor/types/automation";
+import type { ToolRegistry } from "@editor/data/toolsTaxonomy";
 
 // Minimal stub registry — only the fields automationConverter actually reads.
 const registry = {
@@ -35,7 +36,7 @@ const registry = {
   // Dynamic endpoint — endpoint depends on parameters.
   convert: {
     operationConfig: {
-      endpoint: (params: Record<string, any>) =>
+      endpoint: (params: Record<string, string>) =>
         `/api/v1/convert/${params.fromExtension}-to-${params.toExtension}`,
     },
   },
@@ -130,7 +131,7 @@ describe("automationConverter", () => {
         compress: {
           operationConfig: {
             endpoint: "/api/v1/misc/compress-pdf",
-            toApiParams: (p: Record<string, any>) => ({
+            toApiParams: (p: Record<string, string>) => ({
               optimizeLevel: p.compressionLevel,
             }),
           },
@@ -250,7 +251,7 @@ describe("automationConverter", () => {
         compress: {
           operationConfig: {
             endpoint: "/api/v1/misc/compress-pdf",
-            toApiParams: (p: Record<string, any>) => ({
+            toApiParams: (p: Record<string, string>) => ({
               optimizeLevel: p.compressionLevel,
             }),
           },
@@ -278,7 +279,7 @@ describe("automationConverter", () => {
         ...registry,
         splitLike: {
           operationConfig: {
-            endpoint: (p: Record<string, any>) =>
+            endpoint: (p: Record<string, string>) =>
               p.method === "size"
                 ? "/api/v1/general/split-by-size"
                 : "/api/v1/general/split-pages",

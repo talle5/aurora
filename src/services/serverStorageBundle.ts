@@ -1,8 +1,8 @@
-import JSZip from "jszip";
+import type JSZipClass from "jszip";
 
-import { fileStorage } from "@app/services/fileStorage";
-import type { FileId, ToolOperation } from "@app/types/file";
-import type { StirlingFileStub } from "@app/types/fileContext";
+import { fileStorage } from "@editor/services/fileStorage";
+import type { FileId, ToolOperation } from "@editor/types/file";
+import type { StirlingFileStub } from "@editor/types/fileContext";
 
 interface ShareBundleEntry {
   logicalId: string;
@@ -32,6 +32,20 @@ function sanitizeFilename(name: string): string {
   return trimmed.replace(/[\\/:*?"<>|]/g, "_");
 }
 
+// JSZip is ~140 KB and only needed to build or read a share bundle.
+let jsZipPromise: Promise<typeof JSZipClass> | null = null;
+
+function loadJSZip(): Promise<typeof JSZipClass> {
+  jsZipPromise ??= import("jszip")
+    .then((mod) => mod.default)
+    .catch((cause) => {
+      // Reset so a later caller can retry a failed load.
+      jsZipPromise = null;
+      throw cause;
+    });
+  return jsZipPromise;
+}
+
 export async function buildHistoryBundle(
   originalFileIds: FileId[] | FileId,
 ): Promise<{
@@ -55,6 +69,7 @@ export async function buildHistoryBundle(
     allStubs.push({ rootId, stubs });
   }
 
+  const JSZip = await loadJSZip();
   const zip = new JSZip();
   const entries: ShareBundleEntry[] = [];
 
@@ -120,11 +135,12 @@ export async function buildSharePackage(stubs: StirlingFileStub[]): Promise<{
     throw new Error("No files provided for sharing.");
   }
 
+  const JSZip = await loadJSZip();
   const zip = new JSZip();
   const entries: ShareBundleEntry[] = [];
 
   for (const stub of stubs) {
-    const file = await fileStorage.getStirlingFile(stub.id as FileId);
+    const file = await fileStorage.getStirlingFile(stub.id);
     if (!file) {
       throw new Error(`Missing file data for ${stub.name || stub.id}`);
     }

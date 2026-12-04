@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { usePan } from "@embedpdf/plugin-pan/react";
-import { useViewer } from "@app/contexts/ViewerContext";
-import { useActiveDocumentId } from "@app/components/viewer/useActiveDocumentId";
-import { useDocumentReady } from "@app/components/viewer/hooks/useDocumentReady";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { useActiveDocumentId } from "@editor/components/viewer/useActiveDocumentId";
+import { useDocumentReady } from "@editor/components/viewer/hooks/useDocumentReady";
 
 /**
  * Connects the PDF pan (hand tool) plugin to the shared ViewerContext.
@@ -29,9 +29,6 @@ function PanAPIBridgeInner({ documentId }: { documentId: string }) {
     panRef.current = pan;
   }, [pan]);
 
-  // Track previous isPanning value to detect changes
-  const prevIsPanningRef = useRef<boolean>(isPanning);
-
   useEffect(() => {
     const currentPan = panRef.current;
     if (currentPan) {
@@ -52,30 +49,22 @@ function PanAPIBridgeInner({ documentId }: { documentId: string }) {
           toggle: () => {
             currentPan.togglePan();
           },
-          makePanDefault: () => {
-            // v2.5.0: makePanDefault may not exist, enable pan as fallback
-            if (
-              "makePanDefault" in currentPan &&
-              typeof (currentPan as any).makePanDefault === "function"
-            ) {
-              (currentPan as any).makePanDefault();
-            } else {
-              currentPan.enablePan();
-            }
-          },
         },
       });
 
-      if (prevIsPanningRef.current !== isPanning) {
-        prevIsPanningRef.current = isPanning;
-        triggerImmediatePanUpdate(isPanning);
-      }
+      triggerImmediatePanUpdate(isPanning);
     }
 
     return () => {
       registerBridge("pan", null);
     };
-  }, [isPanning, registerBridge, triggerImmediatePanUpdate]);
+  }, [documentId, isPanning, registerBridge, triggerImmediatePanUpdate]);
+
+  useEffect(() => {
+    return () => {
+      triggerImmediatePanUpdate(false);
+    };
+  }, [triggerImmediatePanUpdate]);
 
   return null;
 }

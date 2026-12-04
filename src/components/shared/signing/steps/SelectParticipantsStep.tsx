@@ -1,8 +1,8 @@
 import { Stack, Text, Group } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import UserSelector from "@app/components/shared/UserSelector";
+import { Icon } from "@editor/ui/Icon";
+import UserSelector from "@editor/components/shared/UserSelector";
 
 interface SelectParticipantsStepProps {
   selectedUserIds: number[];
@@ -56,7 +56,7 @@ export const SelectParticipantsStep: React.FC<SelectParticipantsStepProps> = ({
         <Button
           variant="secondary"
           onClick={onBack}
-          leftSection={<ArrowBackIcon sx={{ fontSize: 16 }} />}
+          leftSection={<Icon name="arrow-left" size={16} />}
         >
           {t("groupSigning.steps.back", "Back")}
         </Button>

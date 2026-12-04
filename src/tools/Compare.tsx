@@ -1,36 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import CompareRoundedIcon from "@mui/icons-material/CompareRounded";
-import CloseIcon from "@mui/icons-material/Close";
+import { Icon } from "@editor/ui/Icon";
 import { Box, Group, Stack, Text, Modal } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import SwapVertRoundedIcon from "@mui/icons-material/SwapVertRounded";
-import { createToolFlow } from "@app/components/tools/shared/createToolFlow";
-import { useBaseTool } from "@app/hooks/tools/shared/useBaseTool";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { createToolFlow } from "@editor/components/tools/shared/createToolFlow";
+import { useBaseTool } from "@editor/hooks/tools/shared/useBaseTool";
+import { BaseToolProps, ToolComponent } from "@editor/types/tool";
 import {
   useCompareParameters,
   defaultParameters as compareDefaultParameters,
-} from "@app/hooks/tools/compare/useCompareParameters";
+} from "@editor/hooks/tools/compare/useCompareParameters";
 import {
   useCompareOperation,
   CompareOperationHook,
-} from "@app/hooks/tools/compare/useCompareOperation";
-import CompareWorkbenchView from "@app/components/tools/compare/CompareWorkbenchView";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
-import { useNavigationActions } from "@app/contexts/NavigationContext";
-import type { FileId } from "@app/types/file";
-import type { StirlingFile } from "@app/types/fileContext";
-import DocumentThumbnail from "@app/components/shared/filePreview/DocumentThumbnail";
-import type { CompareWorkbenchData } from "@app/types/compare";
-import { getDefaultWorkbench } from "@app/types/workbench";
-import { truncateCenter } from "@app/utils/textUtils";
+} from "@editor/hooks/tools/compare/useCompareOperation";
+import CompareWorkbenchView from "@editor/components/tools/compare/CompareWorkbenchView";
+import { useToolWorkflow } from "@editor/contexts/ToolWorkflowContext";
+import { useNavigationActions } from "@editor/contexts/NavigationContext";
+import type { FileId } from "@editor/types/file";
+import type { StirlingFile } from "@editor/types/fileContext";
+import DocumentThumbnail from "@editor/components/shared/filePreview/DocumentThumbnail";
+import type { CompareMode, CompareWorkbenchData } from "@editor/types/compare";
+import ButtonSelector from "@editor/components/shared/ButtonSelector";
+import { getDefaultWorkbench } from "@editor/types/workbench";
+import { truncateCenter } from "@editor/utils/textUtils";
+import { registerPolicyFileUsage } from "@editor/services/policyBlockRegistry";
 import {
   FileSelectorPicker as PopoverFileSelector,
   FileSelectorResult,
-} from "@app/components/shared/FileSelectorPicker";
-import "@app/components/tools/compare/compareView.css";
+} from "@editor/components/shared/FileSelectorPicker";
+import "@editor/components/tools/compare/compareView.css";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 const CUSTOM_VIEW_ID = "compareWorkbenchView";
 const CUSTOM_WORKBENCH_ID = "custom:compareWorkbenchView" as const;
@@ -59,16 +60,20 @@ const Compare = (props: BaseToolProps) => {
   const operation = base.operation as CompareOperationHook;
   const params = base.params.parameters;
 
-  const compareIcon = useMemo(
-    () => <CompareRoundedIcon fontSize="small" />,
-    [],
-  );
+  const compareIcon = useMemo(() => <Icon name="columns-2" size={20} />, []);
   const [swapConfirmOpen, setSwapConfirmOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
   // Slot state — files loaded directly for comparison, never added to workbench
   const [baseSlot, setBaseSlot] = useState<FileSelectorResult | null>(null);
   const [compSlot, setCompSlot] = useState<FileSelectorResult | null>(null);
+  useEffect(
+    () =>
+      registerPolicyFileUsage(
+        [baseSlot, compSlot].flatMap((slot) => (slot ? [slot.stub] : [])),
+      ),
+    [baseSlot, compSlot],
+  );
 
   // Sync params fileIds from slots (needed for operation result matching)
   useEffect(() => {
@@ -116,7 +121,7 @@ const Compare = (props: BaseToolProps) => {
     registerCustomWorkbenchView({
       id: CUSTOM_VIEW_ID,
       workbenchId: CUSTOM_WORKBENCH_ID,
-      label: "Compare view",
+      label: t("compare.workbenchLabel", "Compare view"),
       icon: compareIcon,
       component: CompareWorkbenchView,
     });
@@ -175,8 +180,8 @@ const Compare = (props: BaseToolProps) => {
   );
 
   useEffect(() => {
-    const baseFileId = params.baseFileId as FileId | null;
-    const comparisonFileId = params.comparisonFileId as FileId | null;
+    const baseFileId = params.baseFileId;
+    const comparisonFileId = params.comparisonFileId;
 
     if (!baseFileId || !comparisonFileId) {
       lastProcessedAtRef.current = null;
@@ -356,11 +361,12 @@ const Compare = (props: BaseToolProps) => {
             data-testid={`compare-slot-${role}`}
             data-slot-state="filled"
             data-slot-filename={stub?.name}
+            className={privateContentClassName}
             style={{
-              border: "1px solid var(--border-default)",
+              border: "1px solid var(--c-border)",
               borderRadius: "var(--radius-md)",
               padding: "0.75rem 1rem",
-              background: "var(--bg-surface)",
+              background: "var(--c-surface)",
               width: "100%",
               minHeight: "9rem",
               position: "relative",
@@ -378,7 +384,7 @@ const Compare = (props: BaseToolProps) => {
               onClick={() => clearSlot(role)}
               aria-label={t("compare.clearSlot", "Remove file")}
             >
-              <CloseIcon fontSize="small" />
+              <Icon name="x" size={20} />
             </ActionIcon>
             <Group align="flex-start" wrap="nowrap" gap="md">
               <Box style={{ alignSelf: "center" }}>
@@ -437,9 +443,7 @@ const Compare = (props: BaseToolProps) => {
                       : "Select the edited PDF",
                   )
             }
-            excludeIds={
-              otherSlot ? [otherSlot.stirlingFile.fileId as string] : []
-            }
+            excludeIds={otherSlot ? [otherSlot.stirlingFile.fileId] : []}
             disabled={isDisabled}
             onSelect={(result: FileSelectorResult) => {
               if (role === "base") setBaseSlot(result);
@@ -494,6 +498,24 @@ const Compare = (props: BaseToolProps) => {
               </Button>
             </div>
 
+            <ButtonSelector<CompareMode>
+              value={params.mode}
+              onChange={(mode) =>
+                base.params.setParameters((prev) => ({ ...prev, mode }))
+              }
+              disabled={base.operation.isLoading}
+              options={[
+                {
+                  value: "text",
+                  label: t("compare.mode.text", "Text Comparison"),
+                },
+                {
+                  value: "pixel",
+                  label: t("compare.mode.pixel", "Pixel Comparison"),
+                },
+              ]}
+            />
+
             <Text fw={700} size="sm" style={{ margin: 0 }}>
               {t("compare.original.label", "Original PDF")}
             </Text>
@@ -507,7 +529,7 @@ const Compare = (props: BaseToolProps) => {
                   size="sm"
                   onClick={handleSwap}
                   disabled={base.operation.isLoading}
-                  leftSection={<SwapVertRoundedIcon fontSize="small" />}
+                  leftSection={<Icon name="arrow-up-down" size={20} />}
                   style={{ alignSelf: "center" }}
                 >
                   {t("compare.swap.label", "Swap")}

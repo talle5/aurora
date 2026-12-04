@@ -1,10 +1,10 @@
-import { test, expect } from "@app/tests/helpers/test-base";
-import { loginAndSetup } from "@app/tests/helpers/login";
+import { test, expect } from "@editor/tests/helpers/test-base";
+import { loginAndSetup } from "@editor/tests/helpers/login";
 import {
   uploadFiles,
   switchToEditorIfViewerMode,
   runToolAndWaitForReview,
-} from "@app/tests/helpers/ui-helpers";
+} from "@editor/tests/helpers/ui-helpers";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -21,6 +21,7 @@ function fixture(filename: string): string {
     path.resolve(
       process.cwd(),
       "src",
+      "editor",
       "core",
       "tests",
       "test-fixtures",
@@ -30,6 +31,7 @@ function fixture(filename: string): string {
       process.cwd(),
       "frontend",
       "src",
+      "editor",
       "core",
       "tests",
       "test-fixtures",
@@ -48,7 +50,7 @@ function fixture(filename: string): string {
 // Candidates cover the three plausible cwds Playwright might be invoked from:
 //   - repo root            → testing/
 //   - frontend/            → ../testing/
-//   - frontend/editor/     → ../../testing/  (post editor-restructure)
+//   - frontend/     → ../../testing/  (post editor-restructure)
 function testingFile(filename: string): string {
   const candidates = [
     path.resolve(process.cwd(), "..", "..", "testing", filename),

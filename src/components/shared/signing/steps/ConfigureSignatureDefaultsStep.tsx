@@ -1,10 +1,11 @@
 import { Stack, Text, Group, Paper } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import { Icon } from "@editor/ui/Icon";
 import SignatureSettingsInput, {
   SignatureSettings,
-} from "@app/components/tools/certSign/SignatureSettingsInput";
+} from "@editor/components/tools/certSign/SignatureSettingsInput";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
 
 interface ConfigureSignatureDefaultsStepProps {
   settings: SignatureSettings;
@@ -54,7 +55,7 @@ export const ConfigureSignatureDefaultsStep: React.FC<
                   "Reason:",
                 )}
               </strong>{" "}
-              {settings.reason}
+              <PrivateContent>{settings.reason}</PrivateContent>
             </Text>
           )}
           {settings.showSignature && settings.location && (
@@ -65,7 +66,7 @@ export const ConfigureSignatureDefaultsStep: React.FC<
                   "Location:",
                 )}
               </strong>{" "}
-              {settings.location}
+              <PrivateContent>{settings.location}</PrivateContent>
             </Text>
           )}
         </Stack>
@@ -75,7 +76,7 @@ export const ConfigureSignatureDefaultsStep: React.FC<
         <Button
           variant="secondary"
           onClick={onBack}
-          leftSection={<ArrowBackIcon sx={{ fontSize: 16 }} />}
+          leftSection={<Icon name="arrow-left" size={16} />}
         >
           {t("groupSigning.steps.back", "Back")}
         </Button>

@@ -1,9 +1,9 @@
 import React from "react";
 import { Group, Tooltip } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { LocalIcon } from "@app/components/shared/LocalIcon";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
+import { Icon } from "@editor/ui/Icon";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 
 interface DrawingControlsProps {
   onUndo?: () => void;
@@ -45,12 +45,7 @@ export const DrawingControls: React.FC<DrawingControlsProps> = ({
             onClick={onUndo}
             disabled={undoDisabled}
           >
-            <LocalIcon
-              icon="undo"
-              width={20}
-              height={20}
-              style={{ color: "currentColor" }}
-            />
+            <Icon name="undo-2" size={20} style={{ color: "currentColor" }} />
           </ActionIcon>
         </Tooltip>
       )}
@@ -63,12 +58,7 @@ export const DrawingControls: React.FC<DrawingControlsProps> = ({
             onClick={onRedo}
             disabled={redoDisabled}
           >
-            <LocalIcon
-              icon="redo"
-              width={20}
-              height={20}
-              style={{ color: "currentColor" }}
-            />
+            <Icon name="redo-2" size={20} style={{ color: "currentColor" }} />
           </ActionIcon>
         </Tooltip>
       )}

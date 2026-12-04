@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import "@app/ui/MetricCard.css";
+import "@editor/ui/Surface.css";
+import "@editor/ui/MetricCard.css";
 
 export type DeltaDirection = "up" | "down" | "flat";
 
@@ -52,6 +53,7 @@ export function MetricCard({
   const interactive = !!onClick;
 
   const classes = [
+    "sui-surface",
     "sui-metric",
     `sui-metric--${size}`,
     emphasis === "primary" ? "sui-metric--primary" : "",

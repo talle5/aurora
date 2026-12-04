@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
-import { defineCustomTool } from "@app/tools/shared/toolOperationTypes";
+import { defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import { AdjustPageScaleParameters } from "@app/hooks/tools/adjustPageScale/useAdjustPageScaleParameters";
 import { createCustomProcessor } from "@app/brain/pdf-cpu";
 

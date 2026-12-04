@@ -10,15 +10,15 @@ import {
   CompareWorkerResponse,
   CompareWorkerWarnings,
   REMOVAL_HIGHLIGHT,
-} from "@app/types/compare";
+} from "@editor/types/compare";
 import {
   runPixelCompare,
   revokePixelResult,
-} from "@app/services/pixelCompareService";
-import { CompareParameters } from "@app/hooks/tools/compare/useCompareParameters";
-import { ToolOperationHook } from "@app/hooks/tools/shared/useToolOperation";
-import type { StirlingFile } from "@app/types/fileContext";
-import { useFileContext } from "@app/contexts/file/fileHooks";
+} from "@editor/services/pixelCompareService";
+import { CompareParameters } from "@editor/hooks/tools/compare/useCompareParameters";
+import { ToolOperationHook } from "@editor/hooks/tools/shared/useToolOperation";
+import type { StirlingFile } from "@editor/types/fileContext";
+import { useFileContext } from "@editor/contexts/file/fileHooks";
 import {
   aggregateTotals,
   buildChanges,
@@ -26,10 +26,9 @@ import {
   extractContentFromPdf,
   getWorkerErrorCode,
   filterTokensForDiff,
-} from "@app/hooks/tools/compare/operationUtils";
-import { alert, dismissToast } from "@app/components/toast";
-import type { ToastLocation } from "@app/components/toast/types";
-import CompareWorkerCtor from "@app/workers/compareWorker?worker";
+} from "@editor/hooks/tools/compare/operationUtils";
+import { alert, dismissToast } from "@editor/components/toast";
+import CompareWorkerCtor from "@editor/workers/compareWorker?worker";
 const LONG_RUNNING_PAGE_THRESHOLD = 2000;
 
 export interface CompareOperationHook extends ToolOperationHook<CompareParameters> {
@@ -70,7 +69,7 @@ export const useCompareOperation = (): CompareOperationHook => {
   } | null>(null);
   const pixelSignalRef = useRef<{ cancelled: boolean }>({ cancelled: false });
   const pixelResultRef = useRef<
-    import("@app/types/compare").CompareResultPixelData | null
+    import("@editor/types/compare").CompareResultPixelData | null
   >(null);
 
   const revokePixelUrls = useCallback(() => {
@@ -406,7 +405,7 @@ export const useCompareOperation = (): CompareOperationHook => {
               "compare.longJob.body",
               "These PDFs together exceed 2,000 pages. Processing can take several minutes.",
             ),
-            location: "bottom-right" as ToastLocation,
+            location: "bottom-right",
             isPersistentPopup: true,
             expandable: false,
           });
@@ -435,7 +434,7 @@ export const useCompareOperation = (): CompareOperationHook => {
               "compare.earlyDissimilarity.body",
               "We're seeing very few similarities so far. You can stop the comparison if these aren't related documents.",
             ),
-            location: "bottom-right" as ToastLocation,
+            location: "bottom-right",
             isPersistentPopup: true,
             expandable: false,
             buttonText: t(
@@ -635,7 +634,7 @@ export const useCompareOperation = (): CompareOperationHook => {
           alertType: "warning",
           title: t("compare.error.title", "Comparison failed"),
           body: resolvedMessage,
-          location: "bottom-right" as ToastLocation,
+          location: "bottom-right",
         });
       } finally {
         const duration = performance.now() - operationStart;
@@ -665,7 +664,7 @@ export const useCompareOperation = (): CompareOperationHook => {
     if (workerRef.current) {
       try {
         workerRef.current.terminate();
-        // eslint-disable-next-line no-empty
+        // oxlint-disable-next-line no-empty
       } catch {}
       workerRef.current = null;
     }
@@ -681,6 +680,8 @@ export const useCompareOperation = (): CompareOperationHook => {
 
   useEffect(() => {
     return () => {
+      cancelledRef.current = true;
+      pixelSignalRef.current.cancelled = true;
       cleanupDownloadUrl();
       revokePixelUrls();
       if (workerRef.current) {

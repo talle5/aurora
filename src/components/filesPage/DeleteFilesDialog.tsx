@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Group, Modal, Radio, Stack, Text } from "@mantine/core";
-import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlined";
+import { Icon } from "@editor/ui/Icon";
+import { Button } from "@editor/ui/Button";
 
-import { Button } from "@app/ui/Button";
-
-import type { StirlingFileStub } from "@app/types/fileContext";
+import type { StirlingFileStub } from "@editor/types/fileContext";
+import type { DeleteScope } from "@editor/services/serverStorageDelete";
 
 interface DeleteFilesDialogProps {
   opened: boolean;
@@ -13,7 +13,7 @@ interface DeleteFilesDialogProps {
   files: StirlingFileStub[];
   onClose: () => void;
   /** Perform the delete for the chosen scope; may throw to surface an error. */
-  onConfirm: () => Promise<void>;
+  onConfirm: (scope: DeleteScope) => Promise<void>;
 }
 
 /** An ephemeral stub (server-/shared-) has no local IndexedDB row. */
@@ -37,6 +37,7 @@ export function DeleteFilesDialog({
   onConfirm,
 }: DeleteFilesDialogProps) {
   const { t } = useTranslation();
+  const [scope, setScope] = useState<DeleteScope>("everywhere");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,15 +56,17 @@ export function DeleteFilesDialog({
 
   useEffect(() => {
     if (opened) {
+      setScope("everywhere");
       setSubmitting(false);
       setError(null);
     }
   }, [opened]);
 
-  const runConfirm = async () => {
+  const runConfirm = async (chosen: DeleteScope) => {
     setSubmitting(true);
     setError(null);
     try {
+      await onConfirm(chosen);
       onClose();
     } catch (err) {
       setError(
@@ -75,6 +78,10 @@ export function DeleteFilesDialog({
       setSubmitting(false);
     }
   };
+
+  // Single fixed scope when there's no real choice: pure-local -> device,
+  // pure-cloud (no local copy) -> everywhere (nothing local to keep).
+  const fixedScope: DeleteScope = cloudCount === 0 ? "device" : "everywhere";
 
   return (
     <Modal
@@ -95,7 +102,10 @@ export function DeleteFilesDialog({
                 "Some of these files are saved both on this device and in the cloud. Where should they be deleted from?",
               )}
             </Text>
-            <Radio.Group>
+            <Radio.Group
+              value={scope}
+              onChange={(v) => setScope(v as DeleteScope)}
+            >
               <Stack gap="xs">
                 <Radio
                   value="device"
@@ -146,7 +156,7 @@ export function DeleteFilesDialog({
         {error && (
           <Alert
             color="red"
-            icon={<ErrorOutlineIcon fontSize="small" />}
+            icon={<Icon name="circle-alert" size={20} />}
             variant="light"
             role="alert"
           >
@@ -161,7 +171,7 @@ export function DeleteFilesDialog({
           <Button
             accent="danger"
             loading={submitting}
-            onClick={runConfirm}
+            onClick={() => runConfirm(showChoice ? scope : fixedScope)}
           >
             {t("filesPage.delete", "Delete")}
           </Button>

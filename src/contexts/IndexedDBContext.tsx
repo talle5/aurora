@@ -11,15 +11,15 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { fileStorage } from "@app/services/fileStorage";
-import { FileId } from "@app/types/file";
-import { FolderId } from "@app/types/folder";
+import { fileStorage } from "@editor/services/fileStorage";
+import { FileId } from "@editor/types/file";
+import { FolderId } from "@editor/types/folder";
 import {
   StirlingFileStub,
   createStirlingFile,
   createQuickKey,
-} from "@app/types/fileContext";
-import { generateThumbnailForFile } from "@app/utils/thumbnailUtils";
+} from "@editor/types/fileContext";
+import { generateThumbnailForFile } from "@editor/utils/thumbnailUtils";
 
 const DEBUG = process.env.NODE_ENV === "development";
 
@@ -49,7 +49,11 @@ interface IndexedDBContextValue {
     available: number;
     fileCount: number;
   }>;
-  updateThumbnail: (fileId: FileId, thumbnail: string) => Promise<boolean>;
+  updateThumbnail: (
+    fileId: FileId,
+    thumbnail: string,
+    isEncrypted?: boolean,
+  ) => Promise<boolean>;
   markFileAsProcessed: (fileId: FileId) => Promise<boolean>;
 
   // Folder operations
@@ -242,8 +246,16 @@ export function IndexedDBProvider({ children }: IndexedDBProviderProps) {
   }, []);
 
   const updateThumbnail = useCallback(
-    async (fileId: FileId, thumbnail: string): Promise<boolean> => {
-      const result = await fileStorage.updateThumbnail(fileId, thumbnail);
+    async (
+      fileId: FileId,
+      thumbnail: string,
+      isEncrypted?: boolean,
+    ): Promise<boolean> => {
+      const result = await fileStorage.updateThumbnail(
+        fileId,
+        thumbnail,
+        isEncrypted,
+      );
       if (result) bumpRevision();
       return result;
     },

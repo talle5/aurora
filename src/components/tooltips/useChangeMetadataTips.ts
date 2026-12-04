@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { TooltipContent } from "@app/types/tips";
+import { TooltipContent } from "@editor/types/tips";
 
 export const useDeleteAllTips = (): TooltipContent => {
   const { t } = useTranslation();
@@ -86,38 +86,6 @@ export const useDocumentDatesTips = (): TooltipContent => {
           t(
             "changeMetadata.tooltip.dates.bullet2",
             "Modification Date: When last changed",
-          ),
-        ],
-      },
-    ],
-  };
-};
-
-export const useCustomMetadataTips = (): TooltipContent => {
-  const { t } = useTranslation();
-
-  return {
-    header: {
-      title: t("changeMetadata.tooltip.customFields.title", "Custom Metadata"),
-    },
-    tips: [
-      {
-        description: t(
-          "changeMetadata.tooltip.customFields.text",
-          "Add your own custom key-value metadata pairs.",
-        ),
-        bullets: [
-          t(
-            "changeMetadata.tooltip.customFields.bullet1",
-            "Add any custom fields relevant to your document",
-          ),
-          t(
-            "changeMetadata.tooltip.customFields.bullet2",
-            "Examples: Department, Project, Version, Status",
-          ),
-          t(
-            "changeMetadata.tooltip.customFields.bullet3",
-            "Both key and value are required for each entry",
           ),
         ],
       },

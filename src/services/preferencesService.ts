@@ -1,10 +1,8 @@
 import {
   type ToolPanelMode,
   DEFAULT_TOOL_PANEL_MODE,
-} from "@app/constants/toolPanel";
-import { type ThemeMode } from "@app/constants/theme";
-
-export type LogoVariant = "modern" | "classic";
+} from "@editor/constants/toolPanel";
+import { type ThemeMode } from "@editor/constants/theme";
 
 export type PdfRenderMode = "normal" | "dark" | "sepia";
 
@@ -21,18 +19,12 @@ export type ViewerZoomSetting =
   | "150"
   | "200";
 
-// SaaS-only: which app a team lead lands on after signing in. Members can't
-// reach the processor, so this never applies to them.
-export type LoginLandingView = "processor" | "editor";
-
 export interface UserPreferences {
   autoUnzip: boolean;
   autoUnzipFileLimit: number;
   defaultToolPanelMode: ToolPanelMode;
   defaultStartupView: StartupView;
   defaultViewerZoom: ViewerZoomSetting;
-  // SaaS-only: team lead's post-login landing app (processor vs editor).
-  loginLandingView: LoginLandingView;
   theme: ThemeMode;
   toolPanelModePromptSeen: boolean;
   hasSelectedToolPanelMode: boolean;
@@ -40,9 +32,9 @@ export interface UserPreferences {
   hasCompletedOnboarding: boolean;
   hasSeenIntroOnboarding: boolean;
   hasSeenCookieBanner: boolean;
+  hasDismissedFeedbackTag: boolean;
   hideUnavailableTools: boolean;
   hideUnavailableConversions: boolean;
-  logoVariant: LogoVariant | null;
   pdfRenderMode: PdfRenderMode;
 }
 
@@ -52,7 +44,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultToolPanelMode: DEFAULT_TOOL_PANEL_MODE,
   defaultStartupView: "tools",
   defaultViewerZoom: "auto",
-  loginLandingView: "processor",
   theme: "system",
   toolPanelModePromptSeen: false,
   hasSelectedToolPanelMode: false,
@@ -60,9 +51,9 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   hasCompletedOnboarding: false,
   hasSeenIntroOnboarding: false,
   hasSeenCookieBanner: false,
+  hasDismissedFeedbackTag: false,
   hideUnavailableTools: false,
   hideUnavailableConversions: false,
-  logoVariant: null,
   pdfRenderMode: "normal",
 };
 
@@ -70,9 +61,36 @@ const STORAGE_KEY = "stirlingpdf_preferences";
 
 class PreferencesService {
   private serverDefaults: Partial<UserPreferences> = {};
+  // False until a real /app-config has been applied, so a launch can tell "not
+  // loaded yet" apart from "loaded, and the server's choice is the hardcoded
+  // one". Callers must not set this for a stand-in config: the launch treats
+  // the flag as "the server has answered" and would lock in "tools".
+  private serverDefaultsInstalled = false;
 
   setServerDefaults(defaults: Partial<UserPreferences>): void {
     this.serverDefaults = defaults;
+    this.serverDefaultsInstalled = true;
+  }
+
+  hasServerDefaults(): boolean {
+    return this.serverDefaultsInstalled;
+  }
+
+  clearServerDefaults(): void {
+    this.serverDefaults = {};
+    this.serverDefaultsInstalled = false;
+  }
+
+  // A missing key is not a choice: it falls through to the server default.
+  hasStoredPreference<K extends keyof UserPreferences>(key: K): boolean {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (!stored) return false;
+      const preferences = JSON.parse(stored) as Partial<UserPreferences>;
+      return key in preferences && preferences[key] !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   getPreference<K extends keyof UserPreferences>(key: K): UserPreferences[K] {
@@ -82,7 +100,7 @@ class PreferencesService {
       if (stored) {
         const preferences = JSON.parse(stored) as Partial<UserPreferences>;
         if (key in preferences && preferences[key] !== undefined) {
-          return preferences[key]!;
+          return preferences[key];
         }
       }
     } catch (error) {
@@ -90,7 +108,7 @@ class PreferencesService {
     }
     // Use server defaults if available, otherwise use hardcoded defaults
     if (key in this.serverDefaults && this.serverDefaults[key] !== undefined) {
-      return this.serverDefaults[key]!;
+      return this.serverDefaults[key];
     }
     return DEFAULT_PREFERENCES[key];
   }

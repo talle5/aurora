@@ -32,6 +32,11 @@ function findParamsTypeName(original: string): string | null {
 }
 
 function bypassFile(filePath: string) {
+  // useOCROperation.ts exporta buildOCRFormData/ocrResponseHandler usados por pdfTextEditor
+  if (filePath.endsWith("useOCROperation.ts")) {
+    return;
+  }
+
   const original = fs.readFileSync(filePath, "utf-8");
 
   if (!original.includes("defineSingleFileTool") && !original.includes("defineMultiFileTool")) {

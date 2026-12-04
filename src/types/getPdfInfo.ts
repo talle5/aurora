@@ -69,11 +69,20 @@ export interface PdfCompliance {
 
 /** Font info within a page */
 export interface PdfFontInfo {
-  embedded: boolean,
-  encoding: string,
-  name: string,
-  prefix: string,
-  type: string
+  Name?: string;
+  IsEmbedded?: boolean;
+  Subtype?: string;
+  ItalicAngle?: number;
+  IsItalic?: boolean;
+  IsBold?: boolean;
+  IsFixedPitch?: boolean;
+  IsSerif?: boolean;
+  IsSymbolic?: boolean;
+  IsScript?: boolean;
+  IsNonsymbolic?: boolean;
+  FontFamily?: string;
+  FontWeight?: number;
+  Count?: number;
 }
 
 /** Image info within a page */
@@ -270,4 +279,3 @@ export interface PdfInfoReportData {
 }
 
 export const INFO_JSON_FILENAME = "response.json";
-export const INFO_PDF_FILENAME = "pdf-information-report.pdf";

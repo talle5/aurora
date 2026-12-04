@@ -1,12 +1,14 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react-swc";
+import { iconSvgr } from "./scripts/icons/svgrOptions.mts";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [iconSvgr(), react()],
   resolve: {
     alias: {
       "@app": path.resolve(import.meta.dirname, "src"),
+      "@editor": path.resolve(import.meta.dirname, "src"),
     },
   },
   test: {

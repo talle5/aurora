@@ -1,9 +1,10 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import {
   scoreMatch,
   minScoreForQuery,
   isFuzzyMatch,
-} from "@app/utils/fuzzySearch";
+} from "@editor/utils/fuzzySearch";
 
 describe("scoreMatch", () => {
   it("scores substring matches highest", () => {

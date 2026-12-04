@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useViewScopedFiles } from "@app/hooks/tools/shared/useViewScopedFiles";
+import { useEndpointEnabled } from "@editor/hooks/useEndpointConfig";
+import { useViewScopedFiles } from "@editor/hooks/tools/shared/useViewScopedFiles";
 
-import { createToolFlow } from "@app/components/tools/shared/createToolFlow";
+import { createToolFlow } from "@editor/components/tools/shared/createToolFlow";
 
-import OCRSettings from "@app/components/tools/ocr/OCRSettings";
-import AdvancedOCRSettings from "@app/components/tools/ocr/AdvancedOCRSettings";
+import OCRSettings from "@editor/components/tools/ocr/OCRSettings";
+import AdvancedOCRSettings from "@editor/components/tools/ocr/AdvancedOCRSettings";
 
-import { useOCRParameters } from "@app/hooks/tools/ocr/useOCRParameters";
-import { useOCROperation } from "@app/hooks/tools/ocr/useOCROperation";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
-import { useOCRTips } from "@app/components/tooltips/useOCRTips";
-import { useAdvancedOCRTips } from "@app/components/tooltips/useAdvancedOCRTips";
+import { useOCRParameters } from "@editor/hooks/tools/ocr/useOCRParameters";
+import { useOCROperation } from "@editor/hooks/tools/ocr/useOCROperation";
+import { BaseToolProps, ToolComponent } from "@editor/types/tool";
+import { useOCRTips } from "@editor/components/tooltips/useOCRTips";
+import { useAdvancedOCRTips } from "@editor/components/tooltips/useAdvancedOCRTips";
 
 const OCR = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
   const { t } = useTranslation();
@@ -27,7 +28,8 @@ const OCR = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
     "files" | "settings" | "advanced" | null
   >("files");
 
-  const { enabled: endpointEnabled, loading: endpointLoading } = { enabled: true, loading: false };
+  const { enabled: endpointEnabled, loading: endpointLoading } =
+    useEndpointEnabled("ocr-pdf");
 
   const hasFiles = selectedFiles.length > 0;
   const hasResults =
@@ -86,7 +88,9 @@ const OCR = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
 
   return createToolFlow({
     files: {
-      selectedFiles,
+      selectedFiles:
+        ocrOperation.getEligibleFiles?.(ocrParams.parameters, selectedFiles) ??
+        selectedFiles,
       isCollapsed: hasResults,
     },
     steps: [
@@ -109,7 +113,7 @@ const OCR = ({ onPreviewFile, onComplete, onError }: BaseToolProps) => {
         ),
       },
       {
-        title: "Advanced",
+        title: t("ocr.advanced.title", "Advanced"),
         isCollapsed: expandedStep !== "advanced",
         onCollapsedClick: hasResults
           ? handleSettingsReset
