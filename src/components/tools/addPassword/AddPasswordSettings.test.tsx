@@ -1,8 +1,8 @@
 import { describe, expect, test, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import AddPasswordSettings from "@app/components/tools/addPassword/AddPasswordSettings";
-import { defaultParameters } from "@app/hooks/tools/addPassword/useAddPasswordParameters";
+import AddPasswordSettings from "@editor/components/tools/addPassword/AddPasswordSettings";
+import { defaultParameters } from "@editor/hooks/tools/addPassword/useAddPasswordParameters";
 
 // Mock useTranslation with predictable return values
 const mockT = vi.fn((key: string) => `mock-${key}`);
@@ -34,10 +34,10 @@ describe("AddPasswordSettings", () => {
 
     // Should render user and owner password fields labels
     expect(
-      screen.getByText("mock-addPassword.passwords.user.label"),
+      screen.getByText("mock-encryptedPdfUnlock.openingPassword"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("mock-addPassword.passwords.owner.label"),
+      screen.getByText("mock-encryptedPdfUnlock.newOwnerPassword"),
     ).toBeInTheDocument();
   });
 
@@ -69,7 +69,7 @@ describe("AddPasswordSettings", () => {
 
     // Check that main section titles are rendered
     expect(
-      screen.getByText("mock-addPassword.passwords.user.label"),
+      screen.getByText("mock-encryptedPdfUnlock.openingPassword"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("mock-addPassword.encryption.keyLength.label"),
@@ -88,7 +88,7 @@ describe("AddPasswordSettings", () => {
 
     // This test is complex with Mantine's PasswordInput, just verify the component renders
     expect(
-      screen.getByText("mock-addPassword.passwords.user.label"),
+      screen.getByText("mock-encryptedPdfUnlock.openingPassword"),
     ).toBeInTheDocument();
   });
 
@@ -162,6 +162,24 @@ describe("AddPasswordSettings", () => {
     ).toBeInTheDocument();
   });
 
+  test("should toggle the advanced disclosure", () => {
+    render(
+      <TestWrapper>
+        <AddPasswordSettings
+          parameters={defaultParameters}
+          onParameterChange={mockOnParameterChange}
+        />
+      </TestWrapper>,
+    );
+
+    const toggle = screen.getByRole("button", {
+      name: "mock-encryptedPdfUnlock.advanced",
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+
   test("should call translation function with correct keys", () => {
     render(
       <TestWrapper>
@@ -174,12 +192,12 @@ describe("AddPasswordSettings", () => {
 
     // Verify that translation keys are being called
     expect(mockT).toHaveBeenCalledWith(
-      "addPassword.passwords.user.label",
-      "User Password",
+      "encryptedPdfUnlock.openingPassword",
+      "Password to open",
     );
     expect(mockT).toHaveBeenCalledWith(
-      "addPassword.passwords.owner.label",
-      "Owner Password",
+      "encryptedPdfUnlock.newOwnerPassword",
+      "New permissions password",
     );
   });
 

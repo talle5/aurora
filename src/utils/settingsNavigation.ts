@@ -1,18 +1,20 @@
-import { NavKey } from "@app/components/shared/config/types";
-import { stripBasePath, withBasePath } from "@app/constants/app";
+import { NavKey } from "@editor/components/shared/config/types";
+import { stripBasePath, withBasePath } from "@editor/constants/app";
 
-/** Push the URL for a settings section and notify listeners. */
-export function navigateToSettings(section: NavKey) {
-  const newPath = withBasePath(`/settings/${section}`);
-  window.history.pushState({}, "", newPath);
+/**
+ * Go to the settings page from outside the router — modals, services, and
+ * contexts that must keep working where no <Router> is mounted (portal unit
+ * tests render their providers bare). pushState + a synthetic popstate is how
+ * React Router picks the change up without a hook.
+ *
+ * @param section land on this section; omit for the page's default
+ * @param anchor scroll to and highlight this control, by its slug
+ */
+export function navigateToSettings(section?: NavKey, anchor?: string) {
+  const hash = anchor ? `#${encodeURIComponent(anchor)}` : "";
+  const path = `/settings${section ? `/${section}` : ""}${hash}`;
+  window.history.pushState({}, "", withBasePath(path));
   window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-export function openSettings(section: NavKey) {
-  window.history.pushState({}, "", withBasePath(`/settings/${section}`));
-  window.dispatchEvent(
-    new CustomEvent("appConfig:open", { detail: { section } }),
-  );
 }
 
 /** URL for a settings section (subpath-aware). */

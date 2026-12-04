@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import CloseIcon from "@mui/icons-material/Close";
-import "@app/components/shared/ToolPanelHeader.css";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Icon } from "@editor/ui/Icon";
+import "@editor/components/shared/ToolPanelHeader.css";
 
 export interface ToolPanelHeaderProps {
   /** Glyph rendered in the tinted circular badge at the header's leading edge. */
@@ -45,7 +45,7 @@ export function ToolPanelHeader({
           onClick={onClose}
           aria-label={closeLabel ?? ""}
         >
-          <CloseIcon sx={{ fontSize: 18 }} />
+          <Icon name="x" size={18} />
         </ActionIcon>
       )}
     </div>

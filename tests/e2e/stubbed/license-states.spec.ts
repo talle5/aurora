@@ -3,8 +3,8 @@ import {
   bypassOnboarding,
   mockAppApis,
   seedCookieConsent,
-} from "@app/tests/helpers/api-stubs";
-import { openSettings } from "@app/tests/helpers/ui-helpers";
+} from "@editor/tests/helpers/api-stubs";
+import { openSettings } from "@editor/tests/helpers/ui-helpers";
 
 /**
  * Stubbed license-state matrix. The admin Plan/Premium settings section
@@ -49,7 +49,7 @@ async function setUpAdminPage(
   await page.route("**/api/v1/admin/license-info", (route) =>
     route.fulfill({ json: licenseInfo }),
   );
-  await page.goto("/");
+  await page.goto("/editor");
 }
 
 test.describe("Admin license panel — state matrix", () => {

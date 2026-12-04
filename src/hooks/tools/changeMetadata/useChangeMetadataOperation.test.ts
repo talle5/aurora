@@ -2,12 +2,12 @@ import {
   buildChangeMetadataFormData,
   changeMetadataToApiParams,
   changeMetadataFromApiParams,
-} from "@app/hooks/tools/changeMetadata/useChangeMetadataOperation";
+} from "@editor/hooks/tools/changeMetadata/useChangeMetadataOperation";
 import {
   ChangeMetadataParameters,
   defaultParameters,
-} from "@app/hooks/tools/changeMetadata/useChangeMetadataParameters";
-import { TrappedStatus } from "@app/types/metadata";
+} from "@editor/hooks/tools/changeMetadata/useChangeMetadataParameters";
+import { TrappedStatus } from "@editor/types/metadata";
 import { describe, expect, test } from "vitest";
 
 describe("buildChangeMetadataFormData", () => {
@@ -204,7 +204,7 @@ describe("changeMetadata mappers", () => {
   test("falls back to the default for an unrecognised trapped value", () => {
     const params = changeMetadataFromApiParams({
       trapped: "Bogus",
-    } as unknown as Parameters<typeof changeMetadataFromApiParams>[0]);
+    });
     expect(params.trapped).toBe(defaultParameters.trapped);
   });
 

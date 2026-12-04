@@ -21,11 +21,8 @@ export const ENDPOINTS = {
 } as const;
 
 export type SplitMethod = (typeof SPLIT_METHODS)[keyof typeof SPLIT_METHODS];
-export const isSplitMethod = (value: string | null): value is SplitMethod => {
-  return Object.values(SPLIT_METHODS).includes(value as SplitMethod);
-};
 
-import { CardOption } from "@app/components/shared/CardSelector";
+import { CardOption } from "@editor/components/shared/CardSelector";
 
 export interface MethodOption extends CardOption<SplitMethod> {
   tooltipKey: string;

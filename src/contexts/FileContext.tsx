@@ -16,67 +16,100 @@ import {
   useReducer,
   useCallback,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useRef,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   FileContextProviderProps,
   FileContextSelectors,
-  FileContextStateValue,
   FileContextActionsValue,
   FileContextActions,
+  FileContextAction,
   FileId,
   StirlingFileStub,
   StirlingFile,
   createStirlingFile,
-} from "@app/types/fileContext";
+} from "@editor/types/fileContext";
 
 // Import modular components
 import {
   fileContextReducer,
   initialFileContextState,
-} from "@app/contexts/file/FileReducer";
-import { createFileSelectors } from "@app/contexts/file/fileSelectors";
+  withReducerIdentityGuard,
+} from "@editor/contexts/file/FileReducer";
+import { createFileSelectors } from "@editor/contexts/file/fileSelectors";
 import {
   addFiles,
   addStirlingFileStubs,
+  reconcileOpenFilesAt,
   consumeFiles,
   undoConsumeFiles,
   createFileActions,
   createChildStub,
+  createProcessedFile,
   generateProcessedFileMetadata,
-} from "@app/contexts/file/fileActions";
-import { FileLifecycleManager } from "@app/contexts/file/lifecycle";
+  hydrateMetadataFor,
+} from "@editor/contexts/file/fileActions";
+import { FileLifecycleManager } from "@editor/contexts/file/lifecycle";
 import {
-  FileStateContext,
+  FileStoreContext,
   FileActionsContext,
-} from "@app/contexts/file/contexts";
+  type FileStateStore,
+} from "@editor/contexts/file/contexts";
 import {
   IndexedDBProvider,
   useIndexedDB,
-} from "@app/contexts/IndexedDBContext";
-import { useZipConfirmation } from "@app/hooks/useZipConfirmation";
-import ZipWarningModal from "@app/components/shared/ZipWarningModal";
-import EncryptedPdfUnlockModal from "@app/components/shared/EncryptedPdfUnlockModal";
+} from "@editor/contexts/IndexedDBContext";
+import { fileStorage, onRecordUnreadable } from "@editor/services/fileStorage";
+import { useZipConfirmation } from "@editor/hooks/useZipConfirmation";
+import ZipWarningModal from "@editor/components/shared/ZipWarningModal";
+import EncryptedPdfUnlockModal from "@editor/components/shared/EncryptedPdfUnlockModal";
 import { useTranslation } from "react-i18next";
-import { alert } from "@app/components/toast";
-import type { RemovePasswordParameters } from "@app/hooks/tools/removePassword/useRemovePasswordParameters";
-import { processResponse } from "@app/utils/toolResponseProcessor";
-import { ToolOperation } from "@app/types/file";
-import { handlePasswordError } from "@app/utils/toolErrorHandler";
+import {
+  inspectLocalPdfAccess,
+  ensureLocalPdfAccess,
+  bindPdfAccess,
+  clearPdfAccess,
+  forgetPdfAccess,
+  forgetPreviewPdfAccess,
+  getPdfAccess,
+  pdfAccessLifetime,
+  rememberPdfAccess,
+  signedPdfEditPolicyOn,
+  signedPdfEditsBlocked,
+  subscribePdfAccess,
+  type PdfAccess,
+} from "@editor/services/pdfAccessService";
+import { alert } from "@editor/components/toast";
+import { hasPdfPermissionOverride } from "@editor/services/pdfPermissions";
 
-const DEBUG = process.env.NODE_ENV === "development";
+import { reportFilesRemoved } from "@editor/services/failureReporting";
+import {
+  addPendingUnlocks,
+  setPendingUnlocks,
+} from "@editor/services/pendingUnlocks";
+import { handlePasswordError } from "@editor/utils/toolErrorHandler";
+import { SignedPdfEditsBlockedError } from "@editor/services/pdfSessionUnlock";
+import apiClient from "@editor/services/apiClient";
+import { buildRemovePasswordFormData } from "@editor/hooks/tools/removePassword/buildRemovePasswordFormData";
+import { combineAbortSignals } from "@editor/utils/combineAbortSignals";
 
 // Inner provider component that has access to IndexedDB
 function FileContextInner({
   children,
   enablePersistence = true,
 }: FileContextProviderProps) {
-  const [state, dispatch] = useReducer(
-    fileContextReducer,
-    initialFileContextState,
+  // Guarded in dev: warns if a reducer case reallocates a slice without changing
+  // it, which would silently defeat the selector-subscription bail-out.
+  const guardedReducer = useMemo(
+    () => withReducerIdentityGuard(fileContextReducer),
+    [],
   );
+  const [state, dispatch] = useReducer(guardedReducer, initialFileContextState);
 
   // Always call the hook unconditionally to satisfy React's rules of hooks.
   // IndexedDB context is only used when enablePersistence is true.
@@ -111,9 +144,174 @@ function FileContextInner({
     useState<FileId | null>(null);
   const [unlockPassword, setUnlockPassword] = useState("");
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [openingInspection, setOpeningInspection] = useState<{
+    fileId: FileId;
+    error?: string;
+  } | null>(null);
+  const [inspectionAttempt, setInspectionAttempt] = useState(0);
   const [isUnlocking, setIsUnlocking] = useState(false);
-  const dismissedEncryptedFilesRef = useRef<Set<FileId>>(new Set());
+  const [openingPasswordToRemove, setOpeningPasswordToRemove] = useState<
+    string | null
+  >(null);
+  const ownerRequests = useRef(
+    new Map<
+      FileId,
+      {
+        action: string;
+        preservationReason?: string;
+        promise: Promise<boolean>;
+        resolve: (allowed: boolean) => void;
+      }
+    >(),
+  );
   const observedFileIdsRef = useRef<Set<FileId>>(new Set());
+  const admissionResults = useRef(
+    new Map<FileId, Promise<boolean | StirlingFile>>(),
+  );
+  const pendingAdmissions = useRef(
+    new Map<
+      FileId,
+      {
+        stub: StirlingFileStub;
+        publishOnUnlock: boolean;
+        admitted: Promise<boolean | StirlingFile>;
+        resolve: (admitted: boolean | StirlingFile) => void;
+      }
+    >(),
+  );
+
+  const dispatchWithUnlock = useCallback((action: FileContextAction) => {
+    if (
+      action.type !== "ADD_FILES" &&
+      action.type !== "CONSUME_FILES" &&
+      action.type !== "UNDO_CONSUME_FILES"
+    ) {
+      dispatch(action);
+      return;
+    }
+    const ready: StirlingFileStub[] = [];
+    const locked: FileId[] = [];
+    const stubs =
+      action.type === "ADD_FILES"
+        ? action.payload.stirlingFileStubs
+        : action.type === "CONSUME_FILES"
+          ? action.payload.outputStirlingFileStubs
+          : action.payload.inputStirlingFileStubs;
+    for (const stub of stubs) {
+      if (!stub.processedFile?.isEncrypted || getPdfAccess(stub.id)) {
+        ready.push(stub);
+        continue;
+      }
+      if (pendingAdmissions.current.has(stub.id)) continue;
+      let resolve!: (admitted: boolean | StirlingFile) => void;
+      const admitted = new Promise<boolean | StirlingFile>((settle) => {
+        resolve = settle;
+      });
+      pendingAdmissions.current.set(stub.id, {
+        stub,
+        publishOnUnlock: action.type !== "CONSUME_FILES",
+        admitted,
+        resolve,
+      });
+      admissionResults.current.set(stub.id, admitted);
+      locked.push(stub.id);
+    }
+    if (locked.length) {
+      addPendingUnlocks(locked);
+      setEncryptedQueue((queue) => [...queue, ...locked]);
+    }
+    if (
+      action.type === "CONSUME_FILES" &&
+      stubs.some((stub) => pendingAdmissions.current.has(stub.id))
+    ) {
+      const sourceFileIds = Array.from(
+        new Set(
+          action.payload.inputFileIds.flatMap((id) => [
+            id,
+            ...(stateRef.current.files.byId[id]?.sourceFileIds ?? []),
+          ]),
+        ),
+      );
+      // A replacement is atomic: cancelling any output keeps the inputs available.
+      void Promise.all(
+        stubs.map(async (stub) => {
+          const pending = pendingAdmissions.current.get(stub.id);
+          const result = pending ? await pending.admitted : true;
+          const admittedStub = pending?.stub ?? stub;
+          return result !== false && filesRef.current.has(admittedStub.id)
+            ? admittedStub
+            : null;
+        }),
+      ).then((results) => {
+        const admitted = results.filter(
+          (stub): stub is StirlingFileStub =>
+            stub !== null && filesRef.current.has(stub.id),
+        );
+        if (admitted.length === results.length) {
+          dispatch({
+            ...action,
+            payload: { ...action.payload, outputStirlingFileStubs: admitted },
+          });
+        } else if (admitted.length) {
+          dispatch({
+            type: "ADD_FILES",
+            payload: {
+              stirlingFileStubs: admitted.map((stub) => ({
+                ...stub,
+                derivedFromTool: true,
+                sourceFileIds,
+              })),
+            },
+          });
+        }
+      });
+      return;
+    }
+    if (action.type === "UNDO_CONSUME_FILES") {
+      dispatch({
+        ...action,
+        payload: { ...action.payload, inputStirlingFileStubs: ready },
+      });
+    } else if (action.type === "CONSUME_FILES") {
+      dispatch({
+        ...action,
+        payload: { ...action.payload, outputStirlingFileStubs: ready },
+      });
+    } else if (ready.length)
+      dispatch({
+        ...action,
+        payload: { ...action.payload, stirlingFileStubs: ready },
+      });
+  }, []);
+
+  const awaitAdmissions = useCallback(async (files: StirlingFile[]) => {
+    const admitted = await Promise.all(
+      files.map(async (file) => {
+        const admitted = admissionResults.current.get(file.fileId);
+        const result = admitted ? await admitted : true;
+        admissionResults.current.delete(file.fileId);
+        return result === true ? file : result === false ? null : result;
+      }),
+    );
+    return admitted.filter(
+      (file): file is StirlingFile =>
+        file !== null && filesRef.current.get(file.fileId) === file,
+    );
+  }, []);
+
+  const cancelPendingAdmissions = useCallback((ids: readonly FileId[]) => {
+    for (const id of ids) {
+      ownerRequests.current.get(id)?.resolve(false);
+      ownerRequests.current.delete(id);
+      const pending = pendingAdmissions.current.get(id);
+      if (!pending) continue;
+      pendingAdmissions.current.delete(id);
+      filesRef.current.delete(id);
+      pending.resolve(false);
+    }
+    setEncryptedQueue((queue) => queue.filter((id) => !ids.includes(id)));
+    setActiveEncryptedFileId((id) => (id && ids.includes(id) ? null : id));
+  }, []);
 
   const enqueueEncryptedFiles = useCallback(
     (fileIds: FileId[]) => {
@@ -122,7 +320,6 @@ function FileContextInner({
         const existing = new Set(prevQueue);
         const next = [...prevQueue];
         for (const id of fileIds) {
-          if (dismissedEncryptedFilesRef.current.has(id)) continue;
           if (id === activeEncryptedFileId) continue;
           if (existing.has(id)) continue;
           existing.add(id);
@@ -144,7 +341,8 @@ function FileContextInner({
         const stub = state.files.byId[id];
         if (
           (stub?.versionNumber ?? 1) <= 1 &&
-          stub?.processedFile?.isEncrypted
+          stub?.processedFile?.isEncrypted &&
+          !getPdfAccess(id)
         ) {
           newEncryptedIds.push(id);
         }
@@ -168,31 +366,94 @@ function FileContextInner({
   useEffect(() => {
     if (
       activeEncryptedFileId &&
-      !state.files.ids.includes(activeEncryptedFileId)
+      !state.files.ids.includes(activeEncryptedFileId) &&
+      !pendingAdmissions.current.has(activeEncryptedFileId)
     ) {
       setActiveEncryptedFileId(null);
     }
   }, [activeEncryptedFileId, state.files.ids]);
 
+  // Upload policies wait for the prompt to settle; interactive credentials are not passed to automation.
+  useEffect(() => {
+    setPendingUnlocks([
+      ...(activeEncryptedFileId ? [activeEncryptedFileId] : []),
+      ...encryptedQueue,
+      ...pendingAdmissions.current.keys(),
+    ]);
+  }, [activeEncryptedFileId, encryptedQueue, state.files.byId]);
+
+  // The store outlives this provider, and a hold nobody can answer would stall the file's policy
+  // for the rest of the session. Its own effect, so a change of prompt does not clear and re-set.
+  useEffect(() => () => setPendingUnlocks([]), []);
+
+  const protectionOperation = useRef<AbortController | null>(null);
   useEffect(() => {
     setUnlockPassword("");
     setUnlockError(null);
+    setOpeningPasswordToRemove(null);
+    const cancellation = new AbortController();
+    protectionOperation.current = cancellation;
+    return () => cancellation.abort();
   }, [activeEncryptedFileId]);
+
+  // Storage proved a file's bytes unreadable (WebKit losing a blob's backing
+  // store). Drop it: the viewer would otherwise spin on a document that can
+  // never load. The record stays, so a reload re-tests it.
+  useEffect(
+    () =>
+      onRecordUnreadable((fileId) => {
+        if (!stateRef.current.files.byId[fileId]) return;
+        console.error(
+          `[FileContext] dropping ${fileId} from the workbench: its stored bytes are unreadable`,
+        );
+        lifecycleManager.removeFiles([fileId], stateRef);
+      }),
+    [lifecycleManager],
+  );
 
   const handleUnlockSkip = useCallback(() => {
+    protectionOperation.current?.abort();
     if (activeEncryptedFileId) {
-      dismissedEncryptedFilesRef.current.add(activeEncryptedFileId);
+      const ownerRequest = ownerRequests.current.get(activeEncryptedFileId);
+      ownerRequest?.resolve(false);
+      ownerRequests.current.delete(activeEncryptedFileId);
+      if (ownerRequest || getPdfAccess(activeEncryptedFileId)) {
+        setActiveEncryptedFileId(null);
+        return;
+      }
+      const pending = pendingAdmissions.current.get(activeEncryptedFileId);
+      if (pending) {
+        pendingAdmissions.current.delete(activeEncryptedFileId);
+        filesRef.current.delete(activeEncryptedFileId);
+        forgetPdfAccess([activeEncryptedFileId]);
+        pending.resolve(false);
+      } else {
+        lifecycleManager.removeFiles([activeEncryptedFileId], stateRef);
+      }
     }
     setActiveEncryptedFileId(null);
-  }, [activeEncryptedFileId]);
+  }, [activeEncryptedFileId, lifecycleManager]);
 
   const promptEncryptedUnlock = useCallback((fileId: FileId) => {
-    const stub = stateRef.current.files.byId[fileId];
-    if (!stub?.processedFile?.isEncrypted) {
-      return;
+    const stub =
+      pendingAdmissions.current.get(fileId)?.stub ??
+      stateRef.current.files.byId[fileId];
+    if (!stub) return;
+    if (!stub.processedFile?.isEncrypted) {
+      dispatch({
+        type: "UPDATE_FILE_RECORD",
+        payload: {
+          id: fileId,
+          updates: {
+            processedFile: {
+              ...stub.processedFile,
+              pages: stub.processedFile?.pages ?? [],
+              isEncrypted: true,
+            },
+          },
+        },
+      });
     }
-
-    dismissedEncryptedFilesRef.current.delete(fileId);
 
     setEncryptedQueue((prevQueue) => prevQueue.filter((id) => id !== fileId));
 
@@ -215,6 +476,54 @@ function FileContextInner({
     [], // Empty deps - selectors are stable
   );
 
+  // While signed PDFs are locked, selected files are read before a tool needs them, so a signed
+  // file shows as locked rather than being refused at Run. Known-encrypted files wait for the
+  // unlock prompt instead.
+  const selectionProbes = useRef(new Map<FileId, AbortController>());
+  const readSelectedFiles = useSyncExternalStore(
+    subscribePdfAccess,
+    signedPdfEditPolicyOn,
+  );
+  useEffect(() => {
+    const probes = selectionProbes.current;
+    const selected = new Set(readSelectedFiles ? state.ui.selectedFileIds : []);
+    for (const [fileId, probe] of probes)
+      if (!selected.has(fileId)) {
+        probe.abort();
+        probes.delete(fileId);
+      }
+    for (const fileId of selected) {
+      const file = selectors.getFile(fileId);
+      if (
+        probes.has(fileId) ||
+        !file ||
+        getPdfAccess(file) ||
+        state.files.byId[fileId]?.processedFile?.isEncrypted ||
+        (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name))
+      )
+        continue;
+      const probe = new AbortController();
+      probes.set(fileId, probe);
+      void ensureLocalPdfAccess(file, probe.signal)
+        .catch(() => {})
+        .finally(() => {
+          if (probes.get(fileId) === probe) probes.delete(fileId);
+        });
+    }
+  }, [
+    readSelectedFiles,
+    state.ui.selectedFileIds,
+    state.files.byId,
+    selectors,
+  ]);
+  useEffect(() => {
+    const probes = selectionProbes.current;
+    return () => {
+      for (const probe of probes.values()) probe.abort();
+      probes.clear();
+    };
+  }, []);
+
   // Navigation management removed - moved to NavigationContext
 
   // Navigation guard system functions
@@ -223,11 +532,11 @@ function FileContextInner({
   }, []);
 
   const selectFiles = (stirlingFiles: StirlingFile[]) => {
-    const currentSelection = stateRef.current.ui.selectedFileIds;
-    const newFileIds = stirlingFiles.map((stirlingFile) => stirlingFile.fileId);
     dispatch({
-      type: "SET_SELECTED_FILES",
-      payload: { fileIds: [...currentSelection, ...newFileIds] },
+      type: "ADD_SELECTED_FILES",
+      payload: {
+        fileIds: stirlingFiles.map((stirlingFile) => stirlingFile.fileId),
+      },
     });
   };
 
@@ -243,6 +552,15 @@ function FileContextInner({
         skipWorkspaceDispatch?: boolean;
         skipUploadTracking?: boolean;
         derivedFromTool?: boolean;
+        /** Folder every added file is born into (see AddFileOptions). */
+        folderId?: string;
+        /** Classification computed outside the policy system (see AddFileOptions). */
+        presetClassification?: {
+          labels: string[];
+          confidence: StirlingFileStub["classificationConfidence"];
+        };
+        /** Bytes and stub only, no thumbnail parse (see AddFileOptions). */
+        skipMetadataHydration?: boolean;
       },
     ): Promise<StirlingFile[]> => {
       const stirlingFiles = await addFiles(
@@ -257,22 +575,25 @@ function FileContextInner({
         },
         stateRef,
         filesRef,
-        dispatch,
+        dispatchWithUnlock,
         lifecycleManager,
         enablePersistence,
       );
 
-      // Auto-select the newly added files if requested
-      if (options?.selectFiles && stirlingFiles.length > 0) {
-        selectFiles(stirlingFiles);
-      }
       if (stirlingFiles.length > 0) {
         indexedDB?.bumpRevision?.();
       }
-
-      return stirlingFiles;
+      const admitted = await awaitAdmissions(stirlingFiles);
+      if (options?.selectFiles && admitted.length > 0) selectFiles(admitted);
+      return admitted;
     },
-    [enablePersistence, requestConfirmation, indexedDB],
+    [
+      enablePersistence,
+      requestConfirmation,
+      indexedDB,
+      dispatchWithUnlock,
+      awaitAdmissions,
+    ],
   );
 
   const addFilesWithOptions = useCallback(
@@ -299,22 +620,19 @@ function FileContextInner({
         },
         stateRef,
         filesRef,
-        dispatch,
+        dispatchWithUnlock,
         lifecycleManager,
         enablePersistence,
       );
 
-      if (options?.selectFiles && stirlingFiles.length > 0) {
-        selectFiles(stirlingFiles);
-      }
-
       if (stirlingFiles.length > 0) {
         indexedDB?.bumpRevision?.();
       }
-
-      return stirlingFiles;
+      const admitted = await awaitAdmissions(stirlingFiles);
+      if (options?.selectFiles && admitted.length > 0) selectFiles(admitted);
+      return admitted;
     },
-    [enablePersistence, indexedDB],
+    [enablePersistence, indexedDB, dispatchWithUnlock, awaitAdmissions],
   );
 
   const addStirlingFileStubsAction = useCallback(
@@ -328,22 +646,28 @@ function FileContextInner({
         options,
         stateRef,
         filesRef,
-        dispatch,
+        dispatchWithUnlock,
         lifecycleManager,
       );
 
-      // Auto-select the newly added files if requested
-      if (options?.selectFiles && result.length > 0) {
-        selectFiles(result);
-      }
-
-      return result;
+      const admitted = await awaitAdmissions(result);
+      if (options?.selectFiles && admitted.length > 0) selectFiles(admitted);
+      return admitted;
     },
+    [dispatchWithUnlock, awaitAdmissions],
+  );
+
+  const reconcileOpenFilesAction = useCallback(
+    (locations: string[]) =>
+      reconcileOpenFilesAt(locations, stateRef, filesRef, lifecycleManager),
     [],
   );
 
   // Action creators
-  const baseActions = useMemo(() => createFileActions(dispatch), []);
+  const baseActions = useMemo(
+    () => createFileActions(dispatchWithUnlock),
+    [dispatchWithUnlock],
+  );
 
   // Helper functions for pinned files
   const consumeFilesWrapper = useCallback(
@@ -353,84 +677,364 @@ function FileContextInner({
       outputStirlingFileStubs: StirlingFileStub[],
       options?: { silent?: boolean },
     ): Promise<FileId[]> => {
-      return consumeFiles(
+      for (const file of outputStirlingFiles) bindPdfAccess(file, file.fileId);
+      await consumeFiles(
         inputFileIds,
         outputStirlingFiles,
         outputStirlingFileStubs,
         filesRef,
-        dispatch,
+        dispatchWithUnlock,
         options,
       );
+      const admitted = await awaitAdmissions(outputStirlingFiles);
+      return admitted.map((file) => file.fileId);
     },
-    [],
+    [dispatchWithUnlock, awaitAdmissions],
   );
 
-  // const runAutomaticPasswordRemoval = useCallback(
-  //   async (fileId: FileId, password: string): Promise<void> => {
-  //     const file = filesRef.current.get(fileId);
-  //     const parentStub = stateRef.current.files.byId[fileId];
+  const pendingMetadataHydrations = useRef(new Set<FileId>());
+  useEffect(() => {
+    for (const fileId of pendingMetadataHydrations.current) {
+      const file = filesRef.current.get(fileId);
+      if (!file) pendingMetadataHydrations.current.delete(fileId);
+      else if (state.files.byId[fileId]) {
+        pendingMetadataHydrations.current.delete(fileId);
+        hydrateMetadataFor(
+          fileId,
+          createStirlingFile(file, fileId),
+          stateRef,
+          lifecycleManager,
+        );
+      }
+    }
+  }, [state.files, lifecycleManager]);
 
-  //     if (!file || !parentStub) {
-  //       throw new Error(
-  //         t(
-  //           "encryptedPdfUnlock.missingFile",
-  //           "The selected file is no longer available.",
-  //         ),
-  //       );
-  //     }
+  const runSessionUnlock = useCallback(
+    async (
+      fileId: FileId,
+      password: string,
+      signal?: AbortSignal,
+    ): Promise<void> => {
+      const file = filesRef.current.get(fileId);
+      const pending = pendingAdmissions.current.get(fileId);
+      const parentStub = pending?.stub ?? stateRef.current.files.byId[fileId];
 
-  //     const params: RemovePasswordParameters = { password };
-  //     const formData = buildRemovePasswordFormData(params, file);
+      if (!file || !parentStub) {
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.missingFile",
+            "The selected file is no longer available.",
+          ),
+        );
+      }
 
-  //     const response = await apiClient.post(
-  //       "/api/v1/security/remove-password",
-  //       formData,
-  //       {
-  //         responseType: "blob",
-  //         suppressErrorToast: true, // Handle errors in modal UI instead of toast
-  //       },
-  //     );
-  //     const responseFiles = await processResponse(response.data, [file]);
+      const access = await inspectLocalPdfAccess(file, password, signal);
+      if (signal?.aborted || filesRef.current.get(fileId) !== file) {
+        return;
+      }
+      if (
+        (ownerRequests.current.has(fileId) || getPdfAccess(file)?.encrypted) &&
+        !access.ownerAuthenticated
+      ) {
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.ownerRequired",
+            "Enter the permissions password to allow restricted actions.",
+          ),
+        );
+      }
+      rememberPdfAccess(file, access);
+      bindPdfAccess(file, fileId);
+      const metadata =
+        password === ""
+          ? createProcessedFile(access.pageCount)
+          : await generateProcessedFileMetadata(file);
+      if (signal?.aborted || filesRef.current.get(fileId) !== file) return;
+      const updates: Partial<StirlingFileStub> = {
+        processedFile: {
+          ...metadata,
+          pages: metadata?.pages ?? [],
+          totalPages: access.pageCount,
+          isEncrypted: access.encrypted,
+          requiresOpeningPassword: access.requiresOpeningPassword,
+        },
+        ...(metadata?.thumbnailUrl !== undefined
+          ? { thumbnailUrl: metadata.thumbnailUrl }
+          : {}),
+      };
+      if (password === "") pendingMetadataHydrations.current.add(fileId);
+      if (pending) {
+        pending.stub = { ...parentStub, ...updates };
+        if (pending.publishOnUnlock)
+          dispatch({
+            type: "ADD_FILES",
+            payload: { stirlingFileStubs: [pending.stub] },
+          });
+      } else {
+        dispatch({
+          type: "UPDATE_FILE_RECORD",
+          payload: { id: fileId, updates },
+        });
+      }
+      pendingAdmissions.current.delete(fileId);
+      pending?.resolve(true);
+      ownerRequests.current.get(fileId)?.resolve(true);
+      ownerRequests.current.delete(fileId);
+    },
+    [t],
+  );
 
-  //     const unlockedFile = responseFiles[0];
-  //     if (!unlockedFile) {
-  //       throw new Error(
-  //         t(
-  //           "encryptedPdfUnlock.emptyResponse",
-  //           "Password removal did not produce a file.",
-  //         ),
-  //       );
-  //     }
+  const inspectOpening = useEffectEvent(
+    (fileId: FileId, controller: AbortController) => {
+      if (getPdfAccess(fileId) || ownerRequests.current.has(fileId)) return;
+      const pending = pendingAdmissions.current.get(fileId);
+      const stub = pending?.stub ?? stateRef.current.files.byId[fileId];
+      if (!stub || stub.processedFile?.requiresOpeningPassword === true) return;
+      protectionOperation.current = controller;
+      setOpeningInspection({ fileId });
+      // Only the file being opened is parsed; library admission never allocates a PDF heap.
+      void runSessionUnlock(fileId, "", controller.signal)
+        .then(() => {
+          if (!controller.signal.aborted) {
+            setOpeningInspection(null);
+            setActiveEncryptedFileId(null);
+          }
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          if (error instanceof Error && "code" in error && error.code === 4) {
+            const processedFile = {
+              ...stub.processedFile,
+              pages: stub.processedFile?.pages ?? [],
+              requiresOpeningPassword: true,
+            };
+            if (pending) pending.stub = { ...pending.stub, processedFile };
+            else
+              dispatch({
+                type: "UPDATE_FILE_RECORD",
+                payload: { id: fileId, updates: { processedFile } },
+              });
+            if (enablePersistence)
+              void fileStorage
+                .updateFileMetadata(fileId, { requiresOpeningPassword: true })
+                .catch(() => {});
+            setOpeningInspection(null);
+          } else {
+            setOpeningInspection({
+              fileId,
+              error: t(
+                "encryptedPdfUnlock.inspectionFailed",
+                "Unable to check this PDF's permissions. Try again.",
+              ),
+            });
+          }
+        });
+    },
+  );
 
-  //     const processedMetadata =
-  //       await generateProcessedFileMetadata(unlockedFile);
-  //     const thumbnail = processedMetadata?.thumbnailUrl;
+  useEffect(() => {
+    if (!activeEncryptedFileId) return;
+    const controller = new AbortController();
+    inspectOpening(activeEncryptedFileId, controller);
+    return () => controller.abort();
+  }, [activeEncryptedFileId, inspectionAttempt]);
 
-  //     const operation: ToolOperation = {
-  //       toolId: "removePassword",
-  //       timestamp: Date.now(),
-  //     };
+  const admitProtectionCopy = useCallback(
+    async (fileId: FileId, file: File, copy: File, copyAccess: PdfAccess) => {
+      const pending = pendingAdmissions.current.get(fileId);
+      const sourceStub = pending?.stub ?? stateRef.current.files.byId[fileId];
+      if (!sourceStub || filesRef.current.get(fileId) !== file) {
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.missingFile",
+            "The selected file is no longer available.",
+          ),
+        );
+      }
+      rememberPdfAccess(copy, copyAccess);
+      const generatedMetadata = await generateProcessedFileMetadata(copy);
+      const metadata = {
+        ...generatedMetadata,
+        pages: generatedMetadata?.pages ?? [],
+        isEncrypted: copyAccess.encrypted,
+      };
+      if (filesRef.current.get(fileId) !== file) return;
+      const stub = createChildStub(
+        sourceStub,
+        { toolId: "removePassword", timestamp: Date.now() },
+        copy,
+        metadata?.thumbnailUrl,
+        metadata,
+      );
+      // An explicit copy must not inherit a save target that could overwrite the protected source.
+      stub.localFilePath = undefined;
+      stub.isDirty = undefined;
+      stub.diskSyncedSize = undefined;
+      stub.diskSyncedModifiedMs = undefined;
+      stub.blobUrl = undefined;
+      const output = createStirlingFile(copy, stub.id);
+      await consumeFiles(
+        [fileId],
+        [output],
+        [stub],
+        filesRef,
+        pending && !pending.publishOnUnlock ? () => {} : dispatchWithUnlock,
+      );
+      if (pending) pending.stub = stub;
+      pendingAdmissions.current.delete(fileId);
+      pending?.resolve(output);
+      indexedDB?.bumpRevision?.();
+    },
+    [t, dispatchWithUnlock, indexedDB],
+  );
 
-  //     const childStub = createChildStub(
-  //       parentStub,
-  //       operation,
-  //       unlockedFile,
-  //       thumbnail,
-  //       processedMetadata,
-  //     );
-  //     const stirlingUnlockedFile = createStirlingFile(
-  //       unlockedFile,
-  //       childStub.id,
-  //     );
+  const runUnprotectedCopy = useCallback(
+    async (fileId: FileId): Promise<void> => {
+      const access = getPdfAccess(fileId);
+      if (!access || !hasPdfPermissionOverride(access))
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.ownerRequired",
+            "Enter the permissions password to continue.",
+          ),
+        );
+      if (signedPdfEditsBlocked(access)) throw new SignedPdfEditsBlockedError();
+      const file = filesRef.current.get(fileId);
+      if (!file)
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.missingFile",
+            "The selected file is no longer available.",
+          ),
+        );
+      const form = buildRemovePasswordFormData(
+        { password: access.password },
+        file,
+      );
+      form.set("removeAll", "true");
+      const response = await apiClient.post<Blob>(
+        "/api/v1/security/remove-password",
+        form,
+        {
+          responseType: "blob",
+          suppressErrorToast: true,
+        },
+      );
+      if (filesRef.current.get(fileId) !== file) return;
+      const copy = new File(
+        [response.data],
+        `${file.name.replace(/\.pdf$/i, "")}_unprotected.pdf`,
+        {
+          type: "application/pdf",
+        },
+      );
+      const copyAccess = await inspectLocalPdfAccess(
+        copy,
+        "",
+        pdfAccessLifetime(file),
+      );
+      if (copyAccess.encrypted)
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.securityChangeFailed",
+            "Unable to change protection. Check the permissions password and the new security settings.",
+          ),
+        );
+      await admitProtectionCopy(fileId, file, copy, copyAccess);
+    },
+    [admitProtectionCopy, t],
+  );
 
-  //     await consumeFilesWrapper([fileId], [stirlingUnlockedFile], [childStub]);
-  //   },
-  //   [consumeFilesWrapper, t],
-  // );
+  const runUnprotectedCopyRef = useRef(runUnprotectedCopy);
+  runUnprotectedCopyRef.current = runUnprotectedCopy;
+
+  const handleRemoveOpeningPassword = useCallback(async () => {
+    if (!activeEncryptedFileId || isUnlocking || !unlockPassword) return;
+    const fileId = activeEncryptedFileId;
+    const file = filesRef.current.get(fileId);
+    if (!file) return;
+    setIsUnlocking(true);
+    setUnlockError(null);
+    const { signal, dispose } = combineAbortSignals([
+      pdfAccessLifetime(file),
+      ...(protectionOperation.current
+        ? [protectionOperation.current.signal]
+        : []),
+    ]);
+    try {
+      const access = await inspectLocalPdfAccess(file, unlockPassword, signal);
+      if (filesRef.current.get(fileId) !== file) return;
+      if (signedPdfEditsBlocked(access)) throw new SignedPdfEditsBlockedError();
+      if (openingPasswordToRemove === null) {
+        if (!access.ownerAuthenticated) {
+          setOpeningPasswordToRemove(unlockPassword);
+          setUnlockPassword("");
+          return;
+        }
+      } else if (!access.ownerAuthenticated) {
+        throw new Error(
+          t(
+            "encryptedPdfUnlock.ownerRequired",
+            "Enter the permissions password to continue.",
+          ),
+        );
+      }
+      const form = buildRemovePasswordFormData(
+        { password: openingPasswordToRemove ?? unlockPassword },
+        file,
+      );
+      // Authentication retains the owner password; ownerPassword would select it for removal.
+      form.set("sourcePassword", access.password);
+      const response = await apiClient.post<Blob>(
+        "/api/v1/security/remove-password",
+        form,
+        {
+          responseType: "blob",
+          suppressErrorToast: true,
+          signal,
+        },
+      );
+      if (filesRef.current.get(fileId) !== file) return;
+      const copy = new File(
+        [response.data],
+        `${file.name.replace(/\.pdf$/i, "")}_password_removed.pdf`,
+        {
+          type: "application/pdf",
+        },
+      );
+      const copyAccess = await inspectLocalPdfAccess(copy, "", signal);
+      await admitProtectionCopy(fileId, file, copy, copyAccess);
+      setActiveEncryptedFileId(null);
+    } catch (error) {
+      if (signal.aborted) return;
+      setUnlockError(
+        error instanceof SignedPdfEditsBlockedError
+          ? error.message
+          : await handlePasswordError(
+              error,
+              t("encryptedPdfUnlock.incorrectPassword", "Incorrect password"),
+              t(
+                "removePassword.error.failed",
+                "An error occurred while removing the password from the PDF.",
+              ),
+            ),
+      );
+    } finally {
+      dispose();
+      setIsUnlocking(false);
+    }
+  }, [
+    activeEncryptedFileId,
+    isUnlocking,
+    unlockPassword,
+    openingPasswordToRemove,
+    admitProtectionCopy,
+    t,
+  ]);
 
   const handleUnlockSubmit = useCallback(async () => {
-    if (!activeEncryptedFileId) return;
-    if (!unlockPassword.trim()) {
+    if (!activeEncryptedFileId || isUnlocking) return;
+    if (unlockPassword.length === 0) {
       setUnlockError(
         t("encryptedPdfUnlock.required", "Enter the password to continue."),
       );
@@ -440,47 +1044,50 @@ function FileContextInner({
     setIsUnlocking(true);
     setUnlockError(null);
     try {
-      // await runAutomaticPasswordRemoval(
-      //   activeEncryptedFileId,
-      //   unlockPassword.trim(),
-      // );
+      const requestedAction = ownerRequests.current.has(activeEncryptedFileId);
+      await runSessionUnlock(activeEncryptedFileId, unlockPassword);
       const fileName = stateRef.current.files.byId[activeEncryptedFileId]?.name;
-      alert({
-        alertType: "success",
-        title: t("encryptedPdfUnlock.successTitle", "Password removed"),
-        body: fileName
-          ? t("encryptedPdfUnlock.successBodyWithName", {
-              defaultValue: "Removed password from {{fileName}}",
-              fileName,
-            })
-          : t(
-              "encryptedPdfUnlock.successBody",
-              "Password removed successfully.",
-            ),
-        expandable: false,
-        isPersistentPopup: false,
-      });
-      dismissedEncryptedFilesRef.current.delete(activeEncryptedFileId);
+      if (!requestedAction)
+        alert({
+          alertType: "success",
+          title: getPdfAccess(activeEncryptedFileId)?.ownerAuthenticated
+            ? t(
+                "encryptedPdfUnlock.permissionsUnlocked",
+                "Permissions unlocked for this session",
+              )
+            : t("encryptedPdfUnlock.sessionSuccessTitle", "PDF opened"),
+          body: fileName
+            ? t("encryptedPdfUnlock.sessionSuccessBodyWithName", {
+                defaultValue: "Protection retained for {{fileName}}.",
+                fileName,
+              })
+            : t(
+                "encryptedPdfUnlock.sessionSuccessBody",
+                "Protection retained.",
+              ),
+          privateBody: Boolean(fileName),
+          expandable: false,
+          isPersistentPopup: false,
+        });
       setActiveEncryptedFileId(null);
     } catch (error) {
       const errorMessage = await handlePasswordError(
         error,
         t("encryptedPdfUnlock.incorrectPassword", "Incorrect password"),
         t(
-          "removePassword.error.failed",
-          "An error occurred while removing the password from the PDF.",
+          "encryptedPdfUnlock.sessionFailed",
+          "Unable to verify this password. Please try again.",
         ),
       );
       setUnlockError(errorMessage);
     } finally {
       setIsUnlocking(false);
     }
-  }, [activeEncryptedFileId, unlockPassword, t]);
-  //}, [activeEncryptedFileId, unlockPassword, runAutomaticPasswordRemoval, t]);
+  }, [activeEncryptedFileId, unlockPassword, isUnlocking, runSessionUnlock, t]);
 
   const handleUnlockAll = useCallback(async () => {
     if (!activeEncryptedFileId) return;
-    const pw = unlockPassword.trim();
+    const pw = unlockPassword;
     if (!pw) {
       setUnlockError(
         t("encryptedPdfUnlock.required", "Enter the password to continue."),
@@ -497,8 +1104,7 @@ function FileContextInner({
 
     for (const fileId of allIds) {
       try {
-        // await runAutomaticPasswordRemoval(fileId, pw);
-        dismissedEncryptedFilesRef.current.delete(fileId);
+        await runSessionUnlock(fileId, pw);
         successCount++;
       } catch {
         failedIds.push(fileId);
@@ -508,7 +1114,7 @@ function FileContextInner({
     if (successCount > 0) {
       alert({
         alertType: "success",
-        title: t("encryptedPdfUnlock.successTitle", "Password removed"),
+        title: t("encryptedPdfUnlock.sessionSuccessTitle", "PDF unlocked"),
         body: t("encryptedPdfUnlock.unlockAllSuccess", {
           defaultValue: "Unlocked {{count}} file(s).",
           count: successCount,
@@ -540,15 +1146,9 @@ function FileContextInner({
     activeEncryptedFileId,
     encryptedQueue,
     unlockPassword,
+    runSessionUnlock,
     t,
   ]);
-  // }, [
-  //   activeEncryptedFileId,
-  //   encryptedQueue,
-  //   unlockPassword,
-  //   runAutomaticPasswordRemoval,
-  //   t,
-  // ]);
 
   const undoConsumeFilesWrapper = useCallback(
     async (
@@ -561,11 +1161,12 @@ function FileContextInner({
         inputStirlingFileStubs,
         outputFileIds,
         filesRef,
-        dispatch,
+        dispatchWithUnlock,
         indexedDB,
+        outputFileIds.map((id) => stateRef.current.files.byId[id]),
       );
     },
-    [indexedDB],
+    [indexedDB, dispatchWithUnlock],
   );
 
   // File pinning functions - use StirlingFile directly
@@ -583,6 +1184,21 @@ function FileContextInner({
     [baseActions],
   );
 
+  const unlockPreviewPdf = useCallback<FileContextActions["unlockPreviewPdf"]>(
+    async (file, password, signal) => {
+      if (signal.aborted) return;
+      const access = await inspectLocalPdfAccess(file, password, signal);
+      if (signal.aborted) return;
+      const storedAccess = rememberPdfAccess(file, access);
+      signal.addEventListener(
+        "abort",
+        () => forgetPreviewPdfAccess(file, storedAccess),
+        { once: true },
+      );
+    },
+    [],
+  );
+
   // Complete actions object
   const actions = useMemo<FileContextActions>(
     () => ({
@@ -590,9 +1206,18 @@ function FileContextInner({
       addFiles: addRawFiles,
       addFilesWithOptions,
       addStirlingFileStubs: addStirlingFileStubsAction,
+      reconcileOpenFiles: reconcileOpenFilesAction,
       removeFiles: async (fileIds: FileId[], deleteFromStorage?: boolean) => {
+        cancelPendingAdmissions(fileIds);
+        forgetPdfAccess(fileIds);
         // Remove from memory and cleanup resources
         lifecycleManager.removeFiles(fileIds, stateRef);
+
+        // Only a real delete closes a failure: most callers pass false and mean "take it out of the
+        // workbench", leaving the document, and its failures, very much alive.
+        if (deleteFromStorage !== false) {
+          void reportFilesRemoved(fileIds);
+        }
 
         // Remove from IndexedDB if enabled
         if (indexedDB && enablePersistence && deleteFromStorage !== false) {
@@ -611,6 +1236,11 @@ function FileContextInner({
         dispatch({ type: "REORDER_FILES", payload: { orderedFileIds } });
       },
       clearAllFiles: async () => {
+        for (const request of ownerRequests.current.values())
+          request.resolve(false);
+        ownerRequests.current.clear();
+        cancelPendingAdmissions([...pendingAdmissions.current.keys()]);
+        clearPdfAccess();
         lifecycleManager.cleanupAllFiles();
         filesRef.current.clear();
         dispatch({ type: "RESET_CONTEXT" });
@@ -618,7 +1248,41 @@ function FileContextInner({
         // Don't clear IndexedDB automatically - only clear in-memory state
         // IndexedDB should only be cleared when explicitly requested by user
       },
+      clearRecentFiles: async (
+        fileIds: FileId[],
+        spare: ReadonlySet<string> = new Set(),
+      ) => {
+        // Re-read, since another tab may have filed a target into a folder or
+        // built a newer version on it. A file not stored yet stays a target.
+        const stored = new Map(
+          (await fileStorage.getAllStirlingFileStubs()).map((s) => [s.id, s]),
+        );
+        const targets = fileIds.filter((id) => {
+          const stub = stored.get(id);
+          return (
+            !spare.has(id) && stub?.folderId == null && stub?.isLeaf !== false
+          );
+        });
+        // A spared open file can be an older version no kept file needs.
+        const orphans = (await fileStorage.orphanedAncestorIds(targets)).filter(
+          (id) => !spare.has(id),
+        );
+        const doomed = [...targets, ...orphans];
+        if (indexedDB && enablePersistence) {
+          await indexedDB.deleteMultiple(doomed);
+        }
+        cancelPendingAdmissions(doomed);
+        forgetPdfAccess(doomed);
+        lifecycleManager.removeFiles(doomed, stateRef);
+        void reportFilesRemoved(doomed);
+        return doomed;
+      },
       clearAllData: async () => {
+        for (const request of ownerRequests.current.values())
+          request.resolve(false);
+        ownerRequests.current.clear();
+        cancelPendingAdmissions([...pendingAdmissions.current.keys()]);
+        clearPdfAccess();
         // First clear all files from memory
         lifecycleManager.cleanupAllFiles();
         filesRef.current.clear();
@@ -645,11 +1309,37 @@ function FileContextInner({
       scheduleCleanup: (fileId: FileId, delay?: number) =>
         lifecycleManager.scheduleCleanup(fileId, delay, stateRef),
       openEncryptedUnlockPrompt: promptEncryptedUnlock,
+      requestPdfOwnerAccess: (fileId, action, preservationReason) => {
+        if (!filesRef.current.has(fileId)) return Promise.resolve(false);
+        if (
+          preservationReason
+            ? getPdfAccess(fileId)?.ownerAuthenticated
+            : hasPdfPermissionOverride(getPdfAccess(fileId))
+        )
+          return Promise.resolve(true);
+        const existing = ownerRequests.current.get(fileId);
+        if (existing) return existing.promise;
+        let resolve!: (allowed: boolean) => void;
+        const promise = new Promise<boolean>((settle) => {
+          resolve = settle;
+        });
+        ownerRequests.current.set(fileId, {
+          action,
+          preservationReason,
+          promise,
+          resolve,
+        });
+        promptEncryptedUnlock(fileId);
+        return promise;
+      },
+      createUnprotectedCopy: (fileId) => runUnprotectedCopyRef.current(fileId),
+      unlockPreviewPdf,
     }),
     [
       baseActions,
       addRawFiles,
       addStirlingFileStubsAction,
+      reconcileOpenFilesAction,
       lifecycleManager,
       setHasUnsavedChanges,
       consumeFilesWrapper,
@@ -659,28 +1349,45 @@ function FileContextInner({
       indexedDB,
       enablePersistence,
       promptEncryptedUnlock,
+      unlockPreviewPdf,
+      cancelPendingAdmissions,
     ],
   );
 
-  // Split context values to minimize re-renders
-  const stateValue = useMemo<FileContextStateValue>(
+  // Subscription store bridge: the context value is STABLE, so consumers only
+  // re-render when the slice they select (via useFileSelector) changes — not on
+  // every state change. Listeners are notified after each committed state.
+  const listenersRef = useRef<Set<() => void>>(new Set());
+  const store = useMemo<FileStateStore>(
     () => ({
-      state,
+      getState: () => stateRef.current,
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
       selectors,
     }),
-    [state, selectors],
+    [selectors],
   );
+  // Layout effect (not passive): subscribers re-render before the browser
+  // paints, so a state change can never show a frame with stale consumers.
+  useLayoutEffect(() => {
+    for (const listener of listenersRef.current) listener();
+  }, [state]);
 
   const actionsValue = useMemo<FileContextActionsValue>(
     () => ({
       actions,
-      dispatch,
+      dispatch: dispatchWithUnlock,
     }),
-    [actions],
+    [actions, dispatchWithUnlock],
   );
 
   const activeEncryptedStub = activeEncryptedFileId
-    ? state.files.byId[activeEncryptedFileId]
+    ? (pendingAdmissions.current.get(activeEncryptedFileId)?.stub ??
+      state.files.byId[activeEncryptedFileId])
     : undefined;
   const isUnlockModalOpen = Boolean(
     activeEncryptedFileId && activeEncryptedStub,
@@ -693,17 +1400,29 @@ function FileContextInner({
   //   loadFromPersistence();
   // }, [enablePersistence, indexedDB]);
 
-  // Cleanup on unmount
+  const mountedRef = useRef(false);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (DEBUG)
-        console.log("FileContext unmounting - cleaning up all resources");
-      lifecycleManager.destroy();
+      mountedRef.current = false;
+      // StrictMode can replay effects after files hydrate; only an actual unmount owns cleanup.
+      queueMicrotask(() => {
+        if (!mountedRef.current) {
+          for (const request of ownerRequests.current.values())
+            request.resolve(false);
+          ownerRequests.current.clear();
+          for (const pending of pendingAdmissions.current.values())
+            pending.resolve(false);
+          pendingAdmissions.current.clear();
+          clearPdfAccess();
+          lifecycleManager.destroy();
+        }
+      });
     };
   }, [lifecycleManager]);
 
   return (
-    <FileStateContext.Provider value={stateValue}>
+    <FileStoreContext.Provider value={store}>
       <FileActionsContext.Provider value={actionsValue}>
         {children}
         <ZipWarningModal
@@ -714,19 +1433,57 @@ function FileContextInner({
           zipFileName={confirmationState.fileName}
         />
         <EncryptedPdfUnlockModal
+          sessionUnlock
+          preservationReason={
+            openingPasswordToRemove !== null
+              ? t(
+                  "encryptedPdfUnlock.retainOwnerVerification",
+                  "Verify the permissions password to keep it unchanged while removing the opening password. This will not remove it.",
+                )
+              : activeEncryptedFileId
+                ? ownerRequests.current.get(activeEncryptedFileId)
+                    ?.preservationReason
+                : undefined
+          }
+          ownerUnlock={
+            openingPasswordToRemove !== null ||
+            (!!activeEncryptedFileId &&
+              (ownerRequests.current.has(activeEncryptedFileId) ||
+                !!getPdfAccess(activeEncryptedFileId)))
+          }
+          actionLabel={
+            activeEncryptedFileId
+              ? ownerRequests.current.get(activeEncryptedFileId)?.action
+              : undefined
+          }
           opened={isUnlockModalOpen}
           fileName={activeEncryptedStub?.name}
           password={unlockPassword}
+          inspection={
+            openingInspection?.fileId === activeEncryptedFileId
+              ? {
+                  error: openingInspection.error,
+                  retry: () => setInspectionAttempt((attempt) => attempt + 1),
+                }
+              : undefined
+          }
           errorMessage={unlockError}
           isProcessing={isUnlocking}
           remainingCount={encryptedQueue.length}
           onPasswordChange={setUnlockPassword}
-          onUnlock={handleUnlockSubmit}
-          onUnlockAll={handleUnlockAll}
+          onUnlock={() =>
+            void (openingPasswordToRemove !== null
+              ? handleRemoveOpeningPassword()
+              : handleUnlockSubmit())
+          }
+          onRemovePassword={() => void handleRemoveOpeningPassword()}
+          onUnlockAll={
+            openingPasswordToRemove !== null ? undefined : handleUnlockAll
+          }
           onSkip={handleUnlockSkip}
         />
       </FileActionsContext.Provider>
-    </FileStateContext.Provider>
+    </FileStoreContext.Provider>
   );
 }
 
@@ -763,6 +1520,10 @@ export function FileContextProvider({
 export {
   useFileState,
   useFileActions,
+  useFileSelector,
+  useFileSelectors,
+  useFileIndex,
+  shallowEqual,
   useCurrentFile,
   useFileSelection,
   useFileManagement,
@@ -772,4 +1533,4 @@ export {
   useSelectedFiles,
   // Primary API hooks for tools
   useFileContext,
-} from "@app/contexts/file/fileHooks";
+} from "@editor/contexts/file/fileHooks";

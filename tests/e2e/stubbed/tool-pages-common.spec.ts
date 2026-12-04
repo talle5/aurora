@@ -1,4 +1,4 @@
-import { test, expect } from "@app/tests/helpers/stub-test-base";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
 
 test.describe("4. PDF Tool Pages - Common Patterns", () => {
   test.describe("4.1 Tool Page - File Upload Required Before Processing", () => {
@@ -16,10 +16,9 @@ test.describe("4. PDF Tool Pages - Common Patterns", () => {
       await expect(actionButton).toBeVisible({ timeout: 10000 });
       await expect(actionButton).toBeDisabled();
 
-      // Step 3: Verify the file upload area is displayed
-      // (input[type="file"] is excluded — it is hidden in the FileSidebar)
+      // Step 3: Verify the landing page's upload action is displayed
       await expect(
-        page.locator('[class*="upload"], [class*="dropzone"]').first(),
+        page.getByRole("button", { name: /^Add Files$/i }).first(),
       ).toBeVisible();
 
       // Step 4: Verify that clicking the disabled action button does nothing
@@ -44,7 +43,7 @@ test.describe("4. PDF Tool Pages - Common Patterns", () => {
       await homeLink.click();
 
       // Step 3: Verify navigation back to the home dashboard
-      await expect(page).toHaveURL("/");
+      await expect(page).toHaveURL("/editor");
 
       // Step 4: Use browser back button
       await page.goBack();

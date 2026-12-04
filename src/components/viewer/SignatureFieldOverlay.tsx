@@ -11,12 +11,17 @@
  * For widgets without an appearance stream (unsigned fields, or fields whose
  * PDF writer didn't embed one), we fall back to a translucent badge overlay.
  */
+import { useStaleBakedFieldNames } from "@editor/tools/formFill/FormFillContext";
+import { getDocumentBytes } from "@editor/services/documentBytesCache";
+import { documentHasFormFields } from "@editor/services/documentFormProbe";
+import { runPdfiumScan } from "@editor/services/pdfiumScanQueue";
 import React, { useEffect, useMemo, useRef, useState, memo } from "react";
+import { useTranslation } from "react-i18next";
 import {
   renderSignatureFieldAppearances,
   extractSignatures,
   type SignatureFieldAppearance,
-} from "@app/services/pdfiumService";
+} from "@editor/services/pdfiumService";
 
 interface SignatureFieldOverlayProps {
   pageIndex: number;
@@ -28,6 +33,10 @@ interface SignatureFieldOverlayProps {
   pageWidth: number;
   /** Rendered page height from Scroller (pixel space). */
   pageHeight: number;
+  /** The page bitmap already draws the appearance, so painting it again would double it. */
+  appearanceInBitmap?: boolean;
+  /** CSS filter matching the page render mode (dark, sepia). */
+  renderFilter?: string;
 }
 
 interface ResolvedSignatureField extends SignatureFieldAppearance {
@@ -49,11 +58,14 @@ async function resolveFields(
   _cachedSource = source;
 
   _cachePromise = (async () => {
-    const buf = await source.arrayBuffer();
-    const [appearances, signatures] = await Promise.all([
+    const buf = await getDocumentBytes(source);
+    if (!(await documentHasFormFields(buf, source.size))) return [];
+    // One main-thread scan at a time, so a second full document copy cannot
+    // be opened while this one runs.
+    const appearances = await runPdfiumScan(() =>
       renderSignatureFieldAppearances(buf),
-      extractSignatures(buf),
-    ]);
+    );
+    const signatures = await runPdfiumScan(() => extractSignatures(buf));
 
     return appearances.map((f, i) => {
       // Positional correlation is only reliable when both arrays have the same
@@ -113,7 +125,11 @@ function SignatureFieldOverlayInner({
   documentId: _documentId,
   pageWidth,
   pageHeight,
+  appearanceInBitmap = false,
+  renderFilter,
 }: SignatureFieldOverlayProps) {
+  const { t } = useTranslation();
+  const staleNames = useStaleBakedFieldNames();
   const [fields, setFields] = useState<ResolvedSignatureField[]>([]);
 
   useEffect(() => {
@@ -135,11 +151,29 @@ function SignatureFieldOverlayInner({
   }, [pdfSource]);
 
   const pageFields = useMemo(
-    () => fields.filter((f) => f.pageIndex === pageIndex),
-    [fields, pageIndex],
+    // A staged move or delete leaves this bitmap stranded at the original rect, on top of the
+    // editor chrome, so it is dropped until the edit is applied and the appearance re-extracted.
+    () =>
+      fields.filter(
+        (f) => f.pageIndex === pageIndex && !staleNames.has(f.fieldName),
+      ),
+    [fields, pageIndex, staleNames],
   );
 
   if (pageFields.length === 0) return null;
+
+  const getSignedTitle = (field: ResolvedSignatureField) => {
+    const label = field.reason
+      ? t("viewer.signatureField.signedWithReason", "Signed: {{reason}}", {
+          reason: field.reason,
+        })
+      : t("viewer.signatureField.signed", "Signed");
+    if (!field.time) return label;
+    return t("viewer.signatureField.withTime", "{{label}} ({{time}})", {
+      label,
+      time: field.time,
+    });
+  };
 
   return (
     <div
@@ -151,6 +185,7 @@ function SignatureFieldOverlayInner({
         height: "100%",
         pointerEvents: "none",
         zIndex: 6,
+        filter: renderFilter,
       }}
       data-signature-overlay-page={pageIndex}
     >
@@ -184,15 +219,21 @@ function SignatureFieldOverlayInner({
               }}
               title={
                 field.isSigned
-                  ? `Signed${field.reason ? `: ${field.reason}` : ""}${field.time ? ` (${field.time})` : ""}`
-                  : `Signature field: ${field.fieldName}`
+                  ? getSignedTitle(field)
+                  : t(
+                      "viewer.signatureField.fieldTitle",
+                      "Signature field: {{name}}",
+                      { name: field.fieldName },
+                    )
               }
             >
-              <SignatureBitmapCanvas
-                imageData={field.imageData}
-                cssWidth={width}
-                cssHeight={height}
-              />
+              {!appearanceInBitmap && (
+                <SignatureBitmapCanvas
+                  imageData={field.imageData}
+                  cssWidth={width}
+                  cssHeight={height}
+                />
+              )}
             </div>
           );
         }
@@ -223,8 +264,12 @@ function SignatureFieldOverlayInner({
             }}
             title={
               field.isSigned
-                ? `Signed${field.reason ? `: ${field.reason}` : ""}${field.time ? ` (${field.time})` : ""}`
-                : `Unsigned signature field: ${field.fieldName}`
+                ? getSignedTitle(field)
+                : t(
+                    "viewer.signatureField.unsignedFieldTitle",
+                    "Unsigned signature field: {{name}}",
+                    { name: field.fieldName },
+                  )
             }
           >
             <span
@@ -244,7 +289,9 @@ function SignatureFieldOverlayInner({
                 maxWidth: "100%",
               }}
             >
-              {field.isSigned ? "🔒 Signed" : "✎ Signature"}
+              {field.isSigned
+                ? `🔒 ${t("viewer.signatureField.signed", "Signed")}`
+                : `✎ ${t("viewer.signatureField.badge", "Signature")}`}
             </span>
           </div>
         );

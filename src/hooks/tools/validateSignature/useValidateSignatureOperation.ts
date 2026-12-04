@@ -51,7 +51,7 @@ export const useValidateSignatureOperation =
 
     const executeOperation = useCallback(
       async (
-        params: ValidateSignatureParameters,
+        _params: ValidateSignatureParameters,
         selectedFiles: StirlingFile[],
       ) => {
         if (selectedFiles.length === 0) {

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
-import { defineCustomTool } from "@app/tools/shared/toolOperationTypes";
+import { defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import { AddWatermarkParameters } from "@app/hooks/tools/addWatermark/useAddWatermarkParameters";
 import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
@@ -16,10 +16,11 @@ const customProcessor = createCustomProcessor<AddWatermarkParameters>(
         opacity: p.opacity / 100,
         // widthSpacer: p.widthSpacer,
         // heightSpacer: p.heightSpacer,
-        fontName: p.fontName,
-        fillColor: p.fillColor
-      }
-      const value = Object.entries(pp).reduce((acc, [a, b]) => `${acc}, ${a}:${b}`, "").substring(2);
+        fillColor: p.customColor,
+      };
+      const value = Object.entries(pp)
+        .map(([k, v]) => `${k}:${v}`)
+        .join(", ");
       console.log(value);
       return { watermarkText: p.watermarkText, desc: value };
     }

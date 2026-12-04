@@ -1,6 +1,19 @@
 import "@testing-library/jest-dom";
 import { vi } from "vitest";
-import { installFailOnConsole } from "@app/testing/failOnConsole";
+import i18n from "i18next";
+import { installFailOnConsole } from "@editor/tests/failOnConsole";
+
+// jsdom is missing the same APIs WebKit is, so tests must agree with the
+// browser. Same module `src/index.tsx` installs.
+import "@editor/utils/engineShims";
+
+// Modules outside React call i18n.t directly; no resources means the English defaults render.
+void i18n.init({
+  lng: "en-US",
+  resources: {},
+  initAsync: false,
+  interpolation: { escapeValue: false },
+});
 
 installFailOnConsole();
 
@@ -33,7 +46,7 @@ class LocalStorageMock implements Storage {
   }
 }
 
-Object.defineProperty(window, "localStorage", {
+Object.defineProperty(globalThis, "localStorage", {
   value: new LocalStorageMock(),
   writable: true,
 });
@@ -114,7 +127,7 @@ Object.defineProperty(globalThis, "crypto", {
       }
       return array;
     }),
-  } as unknown as Crypto,
+  },
   writable: true,
   configurable: true,
 });
@@ -144,7 +157,7 @@ global.IntersectionObserver = vi.fn().mockImplementation(() => ({
 }));
 
 // Mock matchMedia for responsive components
-Object.defineProperty(window, "matchMedia", {
+Object.defineProperty(globalThis, "matchMedia", {
   writable: true,
   value: vi.fn().mockImplementation((query) => ({
     matches: false,

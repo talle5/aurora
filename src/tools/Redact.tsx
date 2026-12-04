@@ -1,29 +1,34 @@
 import { useTranslation } from "react-i18next";
 import { useState, useEffect, useRef } from "react";
-import { createToolFlow } from "@app/components/tools/shared/createToolFlow";
-import RedactModeSelector from "@app/components/tools/redact/RedactModeSelector";
+import { createToolFlow } from "@editor/components/tools/shared/createToolFlow";
+import RedactModeSelector from "@editor/components/tools/redact/RedactModeSelector";
 import {
   useRedactParameters,
   RedactMode,
-} from "@app/hooks/tools/redact/useRedactParameters";
-import { useRedactOperation } from "@app/hooks/tools/redact/useRedactOperation";
-import { useBaseTool } from "@app/hooks/tools/shared/useBaseTool";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
+} from "@editor/hooks/tools/redact/useRedactParameters";
+import { useRedactOperation } from "@editor/hooks/tools/redact/useRedactOperation";
+import { useBaseTool } from "@editor/hooks/tools/shared/useBaseTool";
+import { BaseToolProps, ToolComponent } from "@editor/types/tool";
 import {
   useRedactModeTips,
   useRedactWordsTips,
   useRedactAdvancedTips,
   useRedactManualTips,
-} from "@app/components/tooltips/useRedactTips";
-import RedactAdvancedSettings from "@app/components/tools/redact/RedactAdvancedSettings";
-import WordsToRedactInput from "@app/components/tools/redact/WordsToRedactInput";
-import ManualRedactionControls from "@app/components/tools/redact/ManualRedactionControls";
+} from "@editor/components/tooltips/useRedactTips";
+import RedactAdvancedSettings from "@editor/components/tools/redact/RedactAdvancedSettings";
+import WordsToRedactInput from "@editor/components/tools/redact/WordsToRedactInput";
+import ManualRedactionControls from "@editor/components/tools/redact/ManualRedactionControls";
 import {
   useNavigationActions,
   useNavigationState,
-} from "@app/contexts/NavigationContext";
-import { useRedaction } from "@app/contexts/RedactionContext";
-import { useFileState } from "@app/contexts/file/fileHooks";
+} from "@editor/contexts/NavigationContext";
+import { useRedaction } from "@editor/contexts/RedactionContext";
+import { useFileState } from "@editor/contexts/file/fileHooks";
+import { useViewScopedFiles } from "@editor/hooks/tools/shared/useViewScopedFiles";
+import {
+  getPdfAccess,
+  signedPdfEditsBlocked,
+} from "@editor/services/pdfAccessService";
 
 const Redact = (props: BaseToolProps) => {
   const { t } = useTranslation();
@@ -35,8 +40,12 @@ const Redact = (props: BaseToolProps) => {
 
   // Navigation and redaction context
   const { actions: navActions } = useNavigationActions();
-  const { setRedactionConfig, setRedactionMode, redactionConfig } =
-    useRedaction();
+  const {
+    setRedactionConfig,
+    setRedactionMode,
+    deactivateRedact,
+    redactionConfig,
+  } = useRedaction();
   const { workbench } = useNavigationState();
   const hasOpenedViewer = useRef(false);
 
@@ -47,9 +56,20 @@ const Redact = (props: BaseToolProps) => {
     props,
   );
 
+  // Clean up redaction mode when tool unmounts
+  useEffect(() => {
+    return () => {
+      setRedactionMode(false);
+      deactivateRedact();
+    };
+  }, [setRedactionMode, deactivateRedact]);
+
   // Get total file count from context (any files in workbench, not just selected)
   const { state: fileState } = useFileState();
   const hasAnyFiles = fileState.files.ids.length > 0;
+  const signedEditsBlocked = useViewScopedFiles().some((file) =>
+    signedPdfEditsBlocked(getPdfAccess(file)),
+  );
 
   // Tooltips for each step
   const modeTips = useRedactModeTips();
@@ -82,10 +102,14 @@ const Redact = (props: BaseToolProps) => {
 
     if (mode === "manual" && hasAnyFiles) {
       // Set redaction config and navigate to viewer
-      setRedactionConfig(base.params.parameters);
+      setRedactionConfig({ ...base.params.parameters, mode: "manual" });
       setRedactionMode(true);
       navActions.setWorkbench("viewer");
       hasOpenedViewer.current = true;
+    } else if (mode === "automatic") {
+      // Leave the manual-entry config behind, or the reset effect below reads
+      // it as "still manual" and the viewer stays in redaction mode.
+      setRedactionConfig(null);
     }
   };
 
@@ -112,11 +136,20 @@ const Redact = (props: BaseToolProps) => {
 
   // Reset viewer flag when mode changes back to automatic
   useEffect(() => {
-    if (base.params.parameters.mode === "automatic") {
+    if (
+      base.params.parameters.mode === "automatic" &&
+      redactionConfig?.mode !== "manual"
+    ) {
       hasOpenedViewer.current = false;
       setRedactionMode(false);
+      deactivateRedact();
     }
-  }, [base.params.parameters.mode, setRedactionMode]);
+  }, [
+    base.params.parameters.mode,
+    redactionConfig?.mode,
+    setRedactionMode,
+    deactivateRedact,
+  ]);
 
   const isExecuteDisabled = () => {
     if (base.params.parameters.mode === "manual") {
@@ -207,7 +240,11 @@ const Redact = (props: BaseToolProps) => {
         isCollapsed: false,
         onCollapsedClick: () => {},
         tooltip: manualTips,
-        content: <ManualRedactionControls disabled={!hasAnyFiles} />,
+        content: (
+          <ManualRedactionControls
+            disabled={!hasAnyFiles || signedEditsBlocked}
+          />
+        ),
       });
     }
 

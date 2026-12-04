@@ -9,20 +9,21 @@ import {
   Paper,
   Select,
 } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import LinkIcon from "@mui/icons-material/Link";
-import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
+import { Button } from "@editor/ui/Button";
+import { Icon } from "@editor/ui/Icon";
 import { useTranslation } from "react-i18next";
 
-import { absoluteWithBasePath } from "@app/constants/app";
-import { alert } from "@app/components/toast";
-import { Z_INDEX_OVER_FILE_MANAGER_MODAL } from "@app/styles/zIndex";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
-import type { StirlingFileStub } from "@app/types/fileContext";
-import { uploadHistoryChain } from "@app/services/serverStorageUpload";
-import { fileStorage } from "@app/services/fileStorage";
-import { useFileActions } from "@app/contexts/FileContext";
-import type { FileId } from "@app/types/file";
+import apiClient from "@editor/services/apiClient";
+import { absoluteWithBasePath } from "@editor/constants/app";
+import { alert } from "@editor/components/toast";
+import { Z_INDEX_OVER_FILE_MANAGER_MODAL } from "@editor/styles/zIndex";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import type { StirlingFileStub } from "@editor/types/fileContext";
+import { uploadHistoryChain } from "@editor/services/serverStorageUpload";
+import { fileStorage } from "@editor/services/fileStorage";
+import { useFileActions } from "@editor/contexts/FileContext";
+import type { FileId } from "@editor/types/file";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
 
 interface ShareFileModalProps {
   opened: boolean;
@@ -83,7 +84,12 @@ const ShareFileModal: React.FC<ShareFileModalProps> = ({
 
   const createShareLink = useCallback(
     async (storedFileId: number) => {
-      const response = {} as any
+      const response = await apiClient.post(
+        `/api/v1/storage/files/${storedFileId}/shares/links`,
+        {
+          accessRole: shareRole,
+        },
+      );
       return response.data as { token?: string };
     },
     [shareRole],
@@ -159,7 +165,7 @@ const ShareFileModal: React.FC<ShareFileModalProps> = ({
       if (onUploaded) {
         await onUploaded();
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to generate share link:", error);
       setErrorMessage(
         t(
@@ -213,7 +219,8 @@ const ShareFileModal: React.FC<ShareFileModalProps> = ({
               )}
             </Text>
             <Text size="sm" c="dimmed">
-              {t("storageShare.fileLabel", "File")}: {file.name}
+              {t("storageShare.fileLabel", "File")}:{" "}
+              <PrivateContent>{file.name}</PrivateContent>
             </Text>
           </Stack>
         </Paper>
@@ -249,9 +256,7 @@ const ShareFileModal: React.FC<ShareFileModalProps> = ({
                   <Button
                     variant="tertiary"
                     size="sm"
-                    leftSection={
-                      <ContentCopyRoundedIcon style={{ fontSize: 16 }} />
-                    }
+                    leftSection={<Icon name="copy" size={16} />}
                     onClick={handleCopyLink}
                   >
                     {t("storageShare.copy", "Copy")}
@@ -305,7 +310,7 @@ const ShareFileModal: React.FC<ShareFileModalProps> = ({
             {t("cancel", "Cancel")}
           </Button>
           <Button
-            leftSection={<LinkIcon style={{ fontSize: 18 }} />}
+            leftSection={<Icon name="link" size={18} />}
             onClick={handleGenerateLink}
             loading={isWorking}
             disabled={!shareLinksEnabled}

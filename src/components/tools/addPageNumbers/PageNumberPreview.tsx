@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AddPageNumbersParameters } from "@app/components/tools/addPageNumbers/useAddPageNumbersParameters";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { useThumbnailGeneration } from "@app/hooks/useThumbnailGeneration";
-import styles from "@app/components/tools/addPageNumbers/PageNumberPreview.module.css";
-import { PrivateContent } from "@app/components/shared/PrivateContent";
-import { Button } from "@app/ui/Button";
+import { AddPageNumbersParameters } from "@editor/components/tools/addPageNumbers/useAddPageNumbersParameters";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import { useThumbnailGeneration } from "@editor/hooks/useThumbnailGeneration";
+import styles from "@editor/components/tools/addPageNumbers/PageNumberPreview.module.css";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
+import { Button } from "@editor/ui/Button";
 
 // Simple utilities for page numbers (adapted from stamp)
 const A4_ASPECT_RATIO = 0.707;
@@ -220,7 +220,7 @@ export default function PageNumberPreview({
       width: "100%",
       aspectRatio: `${(pageSize?.widthPts ?? 595.28) / (pageSize?.heightPts ?? 841.89)} / 1`,
       backgroundColor: pageThumbnail ? "white" : "rgba(255,255,255,0.03)",
-      border: "1px solid var(--border-default, #333)",
+      border: "1px solid var(--c-border, #333)",
       overflow: "hidden" as const,
     }),
     [pageSize, pageThumbnail],
@@ -243,7 +243,7 @@ export default function PageNumberPreview({
           <PrivateContent>
             <img
               src={pageThumbnail}
-              alt="page preview"
+              alt={t("addPageNumbers.pagePreviewAlt", "Page preview")}
               className={styles.pageThumbnail}
               draggable={false}
             />
@@ -261,12 +261,7 @@ export default function PageNumberPreview({
                   variant="tertiary"
                   key={idx}
                   className={`${styles.gridTile} ${selected || hoverTile === idx ? styles.gridTileSelected : ""} ${hoverTile === idx ? styles.gridTileHovered : ""}`}
-                  onClick={() =>
-                    onParameterChange(
-                      "position",
-                      idx as AddPageNumbersParameters["position"],
-                    )
-                  }
+                  onClick={() => onParameterChange("position", idx)}
                   onMouseEnter={() => setHoverTile(idx)}
                   onMouseLeave={() => setHoverTile(null)}
                   style={{

@@ -6,8 +6,9 @@ export interface AppConfig {
   appNameNavbar?: string;
   languages?: string[];
   defaultLocale?: string;
-  logoStyle?: "modern" | "classic";
   enableLogin?: boolean;
+  honorOwnerPasswords?: boolean;
+  blockSignedPdfEdits?: boolean;
   showSettingsWhenNoLogin?: boolean;
   enableEmailInvites?: boolean;
   enableOAuth?: boolean;
@@ -19,9 +20,18 @@ export interface AppConfig {
   enablePosthog?: boolean | null;
   enableScarf?: boolean | null;
   enableDesktopInstallSlide?: boolean;
+  /** False strips the hidden novelty features - see useSecretClicks. */
+  enableEasterEggs?: boolean;
+  enableFeedback?: boolean;
   premiumEnabled?: boolean;
   premiumKey?: string;
   paygEnabled?: boolean;
+  /**
+   * Whether this instance can link a Stirling (SaaS) account. False means the account-link
+   * endpoints are absent (404), which is indistinguishable from "not linked" on the client, so
+   * anything that prompts to link must gate on this first.
+   */
+  accountLinkAvailable?: boolean;
   termsAndConditions?: string;
   privacyPolicy?: string;
   cookiePolicy?: string;
@@ -34,6 +44,7 @@ export interface AppConfig {
   serverCertificateEnabled?: boolean;
   hardwareSigningAvailable?: boolean;
   enableMobileScanner?: boolean;
+  enableMobileSignature?: boolean;
   mobileScannerConvertToPdf?: boolean;
   mobileScannerImageResolution?: string;
   mobileScannerPageFormat?: string;
@@ -44,7 +55,13 @@ export interface AppConfig {
   dependenciesReady?: boolean;
   error?: string;
   isNewServer?: boolean;
+  /** False until an admin finishes or skips first-run server setup. */
+  setupCompleted?: boolean;
   isNewUser?: boolean;
+  /** Server tool-panel default; a stored user preference takes precedence. */
+  defaultToolPanelMode?: "sidebar" | "fullscreen";
+  /** Server startup-view default; a stored user preference takes precedence. */
+  defaultStartupView?: "tools" | "read" | "automate";
   defaultHideUnavailableTools?: boolean;
   defaultHideUnavailableConversions?: boolean;
   storageEnabled?: boolean;
@@ -58,10 +75,25 @@ export interface AppConfig {
   googleDriveClientId?: string;
   googleDriveApiKey?: string;
   googleDriveAppId?: string;
+  googleDriveAccountConnections?: boolean;
+  microsoftEnabled?: boolean;
+  microsoftClientId?: string;
+  microsoftTenant?: string;
+  microsoftGraphUrl?: string;
+  microsoftAccountConnections?: boolean;
+  microsoftAllowEditorSaves?: boolean;
   timestampDefaultTsaUrl?: string;
   timestampCustomTsaUrls?: string[];
   timestampTsaPresets?: { label: string; url: string }[];
   aiEngineEnabled?: boolean;
+  aiFeatures?: {
+    chat?: boolean;
+    documentQuestions?: boolean;
+    createPdf?: boolean;
+    mathAuditor?: boolean;
+    pdfComment?: boolean;
+    classify?: boolean;
+  };
 }
 
 export type AppConfigBootstrapMode = "blocking" | "non-blocking";

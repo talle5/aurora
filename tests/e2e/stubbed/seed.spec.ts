@@ -1,4 +1,4 @@
-import { test, expect } from "@app/tests/helpers/stub-test-base";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -16,12 +16,21 @@ function resolveFixturePath(filename: string): string {
       process.cwd(),
       "frontend",
       "src",
+      "editor",
       "core",
       "tests",
       "test-fixtures",
       filename,
     ),
-    path.join(process.cwd(), "src", "core", "tests", "test-fixtures", filename),
+    path.join(
+      process.cwd(),
+      "src",
+      "editor",
+      "core",
+      "tests",
+      "test-fixtures",
+      filename,
+    ),
     path.join(
       import.meta.dirname,
       "..",
@@ -56,7 +65,7 @@ export const TEST_FILES = {
 test.describe("Stirling-PDF seed", () => {
   test("seed - app loads", async ({ page }) => {
     // Navigate to the Stirling-PDF frontend
-    await page.goto("/");
+    await page.goto("/editor");
 
     // The app may redirect to /login if authentication is enabled.
     // Wait for the app to be ready: either the dashboard layout or the login page.

@@ -1,13 +1,16 @@
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useEffect } from "react";
 import { Stack } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { CertSignParameters } from "@app/hooks/tools/certSign/useCertSignParameters";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
+import { CertSignParameters } from "@editor/hooks/tools/certSign/useCertSignParameters";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
 
 interface CertificateTypeSettingsProps {
   parameters: CertSignParameters;
-  onParameterChange: (key: keyof CertSignParameters, value: any) => void;
+  onParameterChange: <K extends keyof CertSignParameters>(
+    key: K,
+    value: CertSignParameters[K],
+  ) => void;
   disabled?: boolean;
 }
 
@@ -75,7 +78,7 @@ const CertificateTypeSettings = ({
   if (!hasAlternativeSources) {
     return (
       <Stack gap="md">
-        <div style={{ color: "var(--text-muted)", fontSize: "11px" }}>
+        <div style={{ color: "var(--c-text-subtle)", fontSize: "11px" }}>
           {t(
             "certSign.source.noOtherSources",
             "No other certificate sources are available.",

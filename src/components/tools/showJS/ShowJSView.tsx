@@ -6,15 +6,12 @@ import React, {
   useState,
 } from "react";
 import { Box, Group, Stack, Text, ScrollArea, TextInput } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
-import ArrowUpwardRoundedIcon from "@mui/icons-material/ArrowUpwardRounded";
-import ArrowDownwardRoundedIcon from "@mui/icons-material/ArrowDownwardRounded";
-import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
-import "@app/components/tools/showJS/ShowJSView.css";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Icon } from "@editor/ui/Icon";
+import "@editor/components/tools/showJS/ShowJSView.css";
 import { useTranslation } from "react-i18next";
-import { useFileActionTerminology } from "@app/hooks/useFileActionTerminology";
+import { useFileActionTerminology } from "@editor/hooks/useFileActionTerminology";
 
 import {
   tokenizeToLines,
@@ -23,7 +20,8 @@ import {
   copyTextToClipboard,
   triggerDownload,
   type ShowJsToken,
-} from "@app/components/tools/showJS/utils";
+} from "@editor/components/tools/showJS/utils";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface ScriptData {
   scriptText: string;
@@ -154,7 +152,7 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
               onChange={(e) => setQuery(e.currentTarget.value)}
               size="xs"
               placeholder={t("search.placeholder", "Enter search term...")}
-              className="showjs-search-input"
+              className={`showjs-search-input ${privateContentClassName}`}
             />
             <Text size="xs" c="dimmed">
               {matches.length ? `${active + 1}/${matches.length}` : "0/0"}
@@ -168,7 +166,7 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
               }}
               aria-label={t("common.previous", "Previous")}
             >
-              <ArrowUpwardRoundedIcon fontSize="small" />
+              <Icon name="arrow-up" size={20} />
             </ActionIcon>
             <ActionIcon
               size="sm"
@@ -178,7 +176,7 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
               }}
               aria-label={t("common.next", "Next")}
             >
-              <ArrowDownwardRoundedIcon fontSize="small" />
+              <Icon name="arrow-down" size={20} />
             </ActionIcon>
           </Group>
           <Group gap="xs" align="center" className="showjs-toolbar-controls">
@@ -188,7 +186,7 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
               className="showjs-outline-button"
               onClick={handleDownload}
               disabled={!downloadUrl}
-              leftSection={<DownloadRoundedIcon fontSize="small" />}
+              leftSection={<Icon name="download" size={20} />}
             >
               {terminology.download}
             </Button>
@@ -197,7 +195,7 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
               size="sm"
               className="showjs-outline-button"
               onClick={handleCopy}
-              leftSection={<ContentCopyRoundedIcon fontSize="small" />}
+              leftSection={<Icon name="copy" size={20} />}
             >
               {copied
                 ? t("common.copied", "Copied!")
@@ -207,7 +205,10 @@ const ShowJSView: React.FC<ShowJSViewProps> = ({ data }) => {
         </div>
         <ScrollArea className="showjs-scrollarea" offsetScrollbars>
           <div ref={scrollAreaInnerRef} className="showjs-inner">
-            <div ref={codeRef} className="showjs-code">
+            <div
+              ref={codeRef}
+              className={`showjs-code ${privateContentClassName}`}
+            >
               {lines.map((tokens, ln) => {
                 if (isHidden(ln)) return null;
                 const end = startToEnd.get(ln);

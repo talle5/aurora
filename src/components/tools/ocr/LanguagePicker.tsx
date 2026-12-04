@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from "react";
-import { Text } from "@mantine/core";
+import { Text, Loader } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   getAutoOcrLanguage,
-} from "@app/utils/languageMapping";
+  getBrowserLanguagesForOcr,
+  getOcrDisplayName,
+} from "@editor/utils/languageMapping";
+import apiClient from "@editor/services/apiClient";
 import DropdownListWithFooter, {
   DropdownItem,
-} from "@app/components/shared/DropdownListWithFooter";
+} from "@editor/components/shared/DropdownListWithFooter";
 
 export interface LanguageOption {
   value: string;
@@ -26,21 +29,94 @@ export interface LanguagePickerProps {
 const LanguagePicker: React.FC<LanguagePickerProps> = ({
   value,
   onChange,
-  placeholder = "Select languages",
+  placeholder,
   disabled = false,
   label,
+  languagesEndpoint = "/api/v1/ui-data/ocr-pdf",
   autoFillFromBrowserLanguage = true,
 }) => {
   const { t, i18n } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t("dropdownList.selectLanguages");
   const [availableLanguages, setAvailableLanguages] = useState<DropdownItem[]>(
-    [{value:"pt",name:""}],
+    [],
   );
+  const [isLoadingLanguages, setIsLoadingLanguages] = useState(true);
   const [hasAutoFilled, setHasAutoFilled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Fetch available languages from backend
+    const fetchLanguages = async () => {
+      try {
+        const { data } = await apiClient.get<{ languages: string[] }>(
+          languagesEndpoint,
+        );
+        if (cancelled) {
+          return;
+        }
+
+        const displayNames =
+          typeof Intl.DisplayNames !== "undefined"
+            ? new Intl.DisplayNames([i18n.language], { type: "language" })
+            : null;
+
+        const languageOptions = [...new Set(data.languages)]
+          .map((lang) => {
+            const displayName = getOcrDisplayName(lang);
+            const browserLanguageCodes = getBrowserLanguagesForOcr(lang);
+
+            const langKey = `lang.${lang}`;
+            const translatedFromKey = t(langKey);
+            const hasKeyTranslation = translatedFromKey !== langKey;
+
+            const intlTranslatedName = displayNames
+              ? browserLanguageCodes
+                  .map((code) => displayNames.of(code))
+                  .find((name): name is string => Boolean(name))
+              : null;
+
+            const translatedName =
+              (hasKeyTranslation ? translatedFromKey : null) ||
+              intlTranslatedName ||
+              t(`ocr.languages.${lang}`, displayName);
+
+            return {
+              value: lang,
+              name: translatedName,
+              label: translatedName,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, i18n.language));
+
+        setAvailableLanguages(languageOptions);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        console.error("[LanguagePicker] Fetch failed with error:", error);
+        console.error("[LanguagePicker] Error details:", {
+          name: error instanceof Error ? error.name : "Unknown",
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+      } finally {
+        if (!cancelled) {
+          setIsLoadingLanguages(false);
+        }
+      }
+    };
+
+    fetchLanguages();
+    return () => {
+      cancelled = true;
+    };
+  }, [languagesEndpoint, i18n.language, t]);
 
   // Auto-fill OCR language based on browser language when languages are loaded
   useEffect(() => {
     const shouldAutoFillLanguage =
       autoFillFromBrowserLanguage &&
+      !isLoadingLanguages &&
       availableLanguages.length > 0 &&
       !hasAutoFilled &&
       value.length === 0;
@@ -64,12 +140,24 @@ const LanguagePicker: React.FC<LanguagePickerProps> = ({
     }
   }, [
     autoFillFromBrowserLanguage,
+    isLoadingLanguages,
     availableLanguages,
     hasAutoFilled,
     value.length,
     i18n.language,
     onChange,
   ]);
+
+  if (isLoadingLanguages) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        <Loader size="xs" />
+        <Text size="sm">
+          {t("ocr.languagePicker.loading", "Loading available languages...")}
+        </Text>
+      </div>
+    );
+  }
 
   const footer = (
     <>
@@ -83,7 +171,7 @@ const LanguagePicker: React.FC<LanguagePickerProps> = ({
         <Text
           size="xs"
           style={{
-            color: "#3b82f6",
+            color: "var(--c-accent-text)",
             cursor: "pointer",
             textDecoration: "underline",
             textAlign: "center",
@@ -106,7 +194,7 @@ const LanguagePicker: React.FC<LanguagePickerProps> = ({
       value={value}
       onChange={(newValue) => onChange(newValue as string[])}
       items={availableLanguages}
-      placeholder={placeholder}
+      placeholder={resolvedPlaceholder}
       disabled={disabled}
       label={label}
       footer={footer}

@@ -14,12 +14,19 @@ import {
   Box,
   Paper,
 } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import { AddStampParameters } from "@app/components/tools/addStamp/useAddStampParameters";
-import ButtonSelector from "@app/components/shared/ButtonSelector";
-import styles from "@app/components/tools/addStamp/StampPreview.module.css";
-import { getDefaultFontSizeForAlphabet } from "@app/components/tools/addStamp/StampPreviewUtils";
-import { Z_INDEX_AUTOMATE_DROPDOWN } from "@app/styles/zIndex";
+import { Button } from "@editor/ui/Button";
+import {
+  AddStampParameters,
+  DEFAULT_QR_SIZE,
+  isQrContentWithinLimit,
+} from "@editor/components/tools/addStamp/useAddStampParameters";
+import ButtonSelector from "@editor/components/shared/ButtonSelector";
+import styles from "@editor/components/tools/addStamp/StampPreview.module.css";
+import { getDefaultFontSizeForAlphabet } from "@editor/components/tools/addStamp/StampPreviewUtils";
+import { useFileWithUrl } from "@editor/hooks/useFileWithUrl";
+import { Z_INDEX_AUTOMATE_DROPDOWN } from "@editor/styles/zIndex";
+import { alphabetOptions } from "@editor/constants/addWatermarkConstants";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 const STAMP_TEMPLATES = [
   {
@@ -180,6 +187,7 @@ const StampTextPreview = ({
       </Text>
       <Text
         size="sm"
+        className={privateContentClassName}
         style={{
           whiteSpace: "pre-wrap",
           fontFamily: "monospace",
@@ -209,6 +217,9 @@ const StampSetupSettings = ({
   filename,
 }: StampSetupSettingsProps) => {
   const { t } = useTranslation();
+  const stampImageWithUrl = useFileWithUrl(
+    parameters.stampType === "image" ? (parameters.stampImage ?? null) : null,
+  );
 
   return (
     <Stack gap="md">
@@ -230,10 +241,16 @@ const StampSetupSettings = ({
         </Text>
         <ButtonSelector
           value={parameters.stampType}
-          onChange={(v: "text" | "image") => onParameterChange("stampType", v)}
+          onChange={(v: "text" | "image" | "qr") => {
+            onParameterChange("stampType", v);
+            if (v === "qr" && parameters.fontSize < DEFAULT_QR_SIZE) {
+              onParameterChange("fontSize", DEFAULT_QR_SIZE);
+            }
+          }}
           options={[
             { value: "text", label: t("watermark.type.1", "Text") },
             { value: "image", label: t("watermark.type.2", "Image") },
+            { value: "qr", label: t("AddStampRequest.qrCode", "QR Code") },
           ]}
           disabled={disabled}
           textClassName={styles.modeToggleButtonText}
@@ -261,7 +278,10 @@ const StampSetupSettings = ({
               const template = STAMP_TEMPLATES.find((t) => t.id === value);
               if (template) {
                 onParameterChange("stampText", template.text);
-                onParameterChange("position", template.position as any);
+                onParameterChange(
+                  "position",
+                  template.position as AddStampParameters["position"],
+                );
               }
             }}
             clearable
@@ -279,6 +299,7 @@ const StampSetupSettings = ({
               "Use dynamic variables below. Use @@ for literal @. Use \\n for new lines.",
             )}
             value={parameters.stampText}
+            className={privateContentClassName}
             onChange={(e) =>
               onParameterChange("stampText", e.currentTarget.value)
             }
@@ -636,19 +657,16 @@ const StampSetupSettings = ({
             label={t("AddStampRequest.alphabet", "Alphabet")}
             value={parameters.alphabet}
             onChange={(v) => {
-              const nextAlphabet = (v as any) || "roman";
+              const nextAlphabet =
+                (v as AddStampParameters["alphabet"]) || "roman";
               onParameterChange("alphabet", nextAlphabet);
               const nextDefault = getDefaultFontSizeForAlphabet(nextAlphabet);
               onParameterChange("fontSize", nextDefault);
             }}
-            data={[
-              { value: "roman", label: "Roman" },
-              { value: "arabic", label: "العربية" },
-              { value: "japanese", label: "日本語" },
-              { value: "korean", label: "한국어" },
-              { value: "chinese", label: "简体中文" },
-              { value: "thai", label: "ไทย" },
-            ]}
+            data={alphabetOptions.map((option) => ({
+              value: option.value,
+              label: t(option.labelKey, option.label),
+            }))}
             disabled={disabled}
             comboboxProps={{
               withinPortal: true,
@@ -656,6 +674,32 @@ const StampSetupSettings = ({
             }}
           />
         </>
+      )}
+
+      {parameters.stampType === "qr" && (
+        <Textarea
+          label={t("AddStampRequest.qrContent", "QR Code Content")}
+          description={t(
+            "AddStampRequest.qrContentDescription",
+            "Text or link to encode. Dynamic variables such as @filename and @page_number are supported.",
+          )}
+          value={parameters.stampText}
+          className={privateContentClassName}
+          onChange={(e) =>
+            onParameterChange("stampText", e.currentTarget.value)
+          }
+          error={
+            isQrContentWithinLimit(parameters.stampText)
+              ? undefined
+              : t(
+                  "AddStampRequest.qrContentTooLong",
+                  "Too long to fit in a QR code. Shorten the content.",
+                )
+          }
+          autosize
+          minRows={2}
+          disabled={disabled}
+        />
       )}
 
       {parameters.stampType === "image" && (
@@ -679,11 +723,14 @@ const StampSetupSettings = ({
           >
             {t("chooseFile", "Choose File")}
           </Button>
-          {parameters.stampImage && (
-            <Stack gap="xs">
+          {parameters.stampImage && stampImageWithUrl && (
+            <Stack gap="xs" className={privateContentClassName}>
               <img
-                src={URL.createObjectURL(parameters.stampImage)}
-                alt="Selected stamp image"
+                src={stampImageWithUrl.url}
+                alt={t(
+                  "AddStampRequest.selectedImageAlt",
+                  "Selected stamp image",
+                )}
                 className="max-h-24 w-full object-contain border border-gray-200 rounded bg-gray-50"
               />
               <Text size="xs" c="dimmed">

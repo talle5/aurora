@@ -1,4 +1,4 @@
-import { DOWNLOAD_BASE_URL } from "@app/constants/downloads";
+import { DOWNLOAD_BASE_URL } from "@editor/constants/downloads";
 
 export interface UpdateSummary {
   latest_version: string | null;
@@ -185,7 +185,7 @@ export class UpdateService {
    */
   async getCurrentVersionFromGitHub(): Promise<string> {
     const url =
-      "https://raw.githubusercontent.com/Stirling-Tools/Stirling-PDF/V2-master/build.gradle";
+      "https://raw.githubusercontent.com/Stirling-Tools/Stirling-PDF/release/build.gradle";
 
     try {
       const response = await fetch(url);

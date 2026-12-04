@@ -1,7 +1,12 @@
-import JSZip, { JSZipObject } from "jszip";
-import { StirlingFileStub, createStirlingFile } from "@app/types/fileContext";
-import { generateThumbnailForFile } from "@app/utils/thumbnailUtils";
-import { fileStorage } from "@app/services/fileStorage";
+import type JSZipClass from "jszip";
+import type { JSZipObject } from "jszip";
+import {
+  StirlingFileStub,
+  createStirlingFile,
+} from "@editor/types/fileContext";
+import { generateThumbnailForFile } from "@editor/utils/thumbnailUtils";
+import { fileStorage } from "@editor/services/fileStorage";
+import { splitFileName } from "@editor/utils/fileUtils";
 
 // Undocumented interface in JSZip for JSZipObject._data
 interface CompressedObject {
@@ -13,8 +18,33 @@ interface CompressedObject {
 }
 
 const getData = (zipEntry: JSZipObject): CompressedObject | undefined => {
-  return (zipEntry as any)._data as CompressedObject;
+  return (zipEntry as JSZipObject & { _data: CompressedObject })._data;
 };
+
+// JSZip is ~140 KB and only needed when the user opens a zip.
+let jsZipPromise: Promise<typeof JSZipClass> | null = null;
+
+function loadJSZip(): Promise<typeof JSZipClass> {
+  jsZipPromise ??= import("jszip")
+    .then((mod) => mod.default)
+    .catch((cause) => {
+      // Reset so a later caller can retry a failed load.
+      jsZipPromise = null;
+      throw cause;
+    });
+  return jsZipPromise;
+}
+
+/** Results can share a name, and a second zip entry with it would replace the first. */
+function uniqueEntryName(name: string, usedNames: Set<string>): string {
+  const [base, extension] = splitFileName(name);
+  let candidate = name;
+  for (let n = 1; usedNames.has(candidate); n++) {
+    candidate = `${base} (${n})${extension}`;
+  }
+  usedNames.add(candidate);
+  return candidate;
+}
 
 export interface ZipExtractionResult {
   success: boolean;
@@ -48,13 +78,22 @@ export class ZipFileService {
   public static readonly ZIP_WARNING_THRESHOLD = 20;
 
   // ZIP file validation constants
-  private static readonly VALID_ZIP_TYPES = [
-    "application/zip",
-    "application/x-zip-compressed",
-    "application/x-zip",
-    "application/octet-stream", // Some browsers use this for ZIP files
-  ];
   private static readonly VALID_ZIP_EXTENSIONS = [".zip"];
+
+  /**
+   * ZIP is a container format, not a promise that the file is an archive.
+   * DOCX, ODT, EPUB and CBZ are ZIPs internally too, and extracting their
+   * parts would hand the user XML fragments instead of a document. Only a
+   * `.zip` name is something the archive extractor should open.
+   */
+  private static isZipArchiveName(name: string | undefined): boolean {
+    return (
+      typeof name === "string" &&
+      ZipFileService.VALID_ZIP_EXTENSIONS.some((ext) =>
+        name.toLowerCase().endsWith(ext),
+      )
+    );
+  }
 
   /**
    * Validate a ZIP file without extracting it
@@ -85,6 +124,7 @@ export class ZipFileService {
       }
 
       // Load and validate ZIP contents
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
       const zipContents = await zip.loadAsync(file);
 
@@ -151,12 +191,13 @@ export class ZipFileService {
     zipFilename: string,
   ): Promise<{ zipFile: File; size: number }> {
     try {
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
 
-      // Add each file to the ZIP
+      const usedNames = new Set<string>();
       for (const file of files) {
         const content = await file.arrayBuffer();
-        zip.file(file.name, content);
+        zip.file(uniqueEntryName(file.name, usedNames), content);
       }
 
       // Generate ZIP blob
@@ -206,6 +247,7 @@ export class ZipFileService {
       }
 
       // Load ZIP contents
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
       const zipContents = await zip.loadAsync(file);
 
@@ -236,7 +278,7 @@ export class ZipFileService {
 
           // Create File object
           const extractedFile = new File(
-            [content as any],
+            [content as Uint8Array<ArrayBuffer>],
             this.sanitizeFilename(filename),
             {
               type: "application/pdf",
@@ -279,28 +321,17 @@ export class ZipFileService {
   }
 
   /**
-   * Check if a file is a ZIP file based on type and extension
+   * Check whether a file is an extractable `.zip` archive. MIME type alone is
+   * not enough: browsers report ZIP-based documents as `application/zip` or
+   * `application/octet-stream`, which would wrongly offer to extract them.
    */
   public isZipFile(file: File): boolean {
-    const hasValidType = ZipFileService.VALID_ZIP_TYPES.includes(file.type);
-    const hasValidExtension = ZipFileService.VALID_ZIP_EXTENSIONS.some((ext) =>
-      file.name.toLowerCase().endsWith(ext),
-    );
-
-    return hasValidType || hasValidExtension;
+    return ZipFileService.isZipArchiveName(file.name);
   }
 
-  /**
-   * Check if a StirlingFileStub represents a ZIP file (for UI checks without loading full file)
-   */
+  /** Stub variant of {@link isZipFile}, for UI checks without loading the bytes. */
   public isZipFileStub(stub: StirlingFileStub): boolean {
-    const hasValidType =
-      stub.type && ZipFileService.VALID_ZIP_TYPES.includes(stub.type);
-    const hasValidExtension = ZipFileService.VALID_ZIP_EXTENSIONS.some((ext) =>
-      stub.name.toLowerCase().endsWith(ext),
-    );
-
-    return hasValidType || hasValidExtension;
+    return ZipFileService.isZipArchiveName(stub.name);
   }
 
   // Signature-first ZIP detection for HTTP response bodies. Content-Type alone
@@ -359,6 +390,7 @@ export class ZipFileService {
    */
   async containsHtmlFiles(file: Blob | File): Promise<boolean> {
     try {
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
       const zipContents = await zip.loadAsync(file);
 
@@ -443,11 +475,13 @@ export class ZipFileService {
     try {
       // Automation always extracts - but still need to count files for warning
       if (skipAutoUnzip) {
+        const JSZip = await loadJSZip();
         const zip = new JSZip();
         const zipContents = await zip.loadAsync(zipBlob);
-        const fileCount = Object.values(zipContents.files).filter(
-          (entry) => !entry.dir,
-        ).length;
+        let fileCount = 0;
+        for (const key in zipContents.files) {
+          if (!zipContents.files[key].dir) fileCount++;
+        }
         return { shouldExtract: true, fileCount };
       }
 
@@ -457,13 +491,15 @@ export class ZipFileService {
       }
 
       // Load ZIP and count files (single parse)
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
       const zipContents = await zip.loadAsync(zipBlob);
 
       // Count non-directory entries
-      const fileCount = Object.values(zipContents.files).filter(
-        (entry) => !entry.dir,
-      ).length;
+      let fileCount = 0;
+      for (const key in zipContents.files) {
+        if (!zipContents.files[key].dir) fileCount++;
+      }
 
       // Only extract if within limit
       return {
@@ -571,6 +607,7 @@ export class ZipFileService {
 
     try {
       // Load ZIP contents
+      const JSZip = await loadJSZip();
       const zip = new JSZip();
       const zipContents = await zip.loadAsync(file);
 

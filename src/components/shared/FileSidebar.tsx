@@ -5,115 +5,118 @@ import React, {
   useRef,
   useEffect,
   forwardRef,
+  type RefCallback,
 } from "react";
-import { Loader, Tooltip } from "@mantine/core";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import { Button } from "@app/ui/Button";
-import { useTranslation } from "react-i18next";
+import { Loader, Menu, Tooltip } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
-import { useFileState, useFileActions } from "@app/contexts/file/fileHooks";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
-import { useGoogleDrivePicker } from "@app/hooks/useGoogleDrivePicker";
+import { useStableCallback } from "@editor/hooks/useStableCallback";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { NavSurface } from "@editor/ui/NavSurface";
+import { Button } from "@editor/ui/Button";
+import { Icon, type IconName } from "@editor/ui/Icon";
+import { useTranslation } from "react-i18next";
+import { useFileState, useFileActions } from "@editor/contexts/file/fileHooks";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import {
+  useCloudFilePickers,
+  type CloudFilePicker,
+} from "@editor/hooks/useCloudFilePickers";
 import {
   useNavigationState,
   useNavigationActions,
   useNavigationGuard,
-} from "@app/contexts/NavigationContext";
-import { useViewer } from "@app/contexts/ViewerContext";
-import { useFileHandler } from "@app/hooks/useFileHandler";
-import { useProfilePictureUrl } from "@app/hooks/useProfilePictureUrl";
+} from "@editor/contexts/NavigationContext";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { useFileHandler } from "@editor/hooks/useFileHandler";
+import { openFilesFromDisk } from "@editor/services/openFilesFromDisk";
+import { useAccountIdentity } from "@editor/hooks/useAccountIdentity";
+import { useFreeCreditsSummary } from "@editor/hooks/useFreeCreditsSummary";
+import { useOpenPlan } from "@editor/hooks/useOpenPlan";
+import { NavFooter } from "@editor/components/shared/navFooter/NavFooter";
 import {
   useIndexedDB,
   useIndexedDBRevision,
-} from "@app/contexts/IndexedDBContext";
-import { GoogleDriveIcon } from "@app/components/shared/CloudStorageIcons";
-import { Wordmark } from "@app/components/shared/Wordmark";
-import { AppSwitcher } from "@app/components/shared/AppSwitcher";
-import type { StirlingFileStub } from "@app/types/fileContext";
-import MenuIcon from "@mui/icons-material/Menu";
-import SearchIcon from "@mui/icons-material/Search";
-import FolderOpenIcon from "@mui/icons-material/FolderOpen";
-import FolderSpecialIcon from "@mui/icons-material/FolderSpecial";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
-import CloseIcon from "@mui/icons-material/Close";
-import AddIcon from "@mui/icons-material/Add";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import SettingsIcon from "@mui/icons-material/Settings";
-import type { FileId } from "@app/types/file";
-import { FileItem } from "@app/components/shared/FileSidebarFileItem";
-import { useLabelName } from "@app/data/labelDisplay";
-import { useClassificationEnabled } from "@app/hooks/useClassificationEnabled";
-import { LocalIcon } from "@app/components/shared/LocalIcon";
+} from "@editor/contexts/IndexedDBContext";
+import { SidebarHeader } from "@editor/components/shared/SidebarHeader";
+import type { StirlingFileStub } from "@editor/types/fileContext";
+import type { FileId } from "@editor/types/file";
+import { FileItem } from "@editor/components/shared/FileSidebarFileItem";
+import { useLabelName } from "@editor/data/labelDisplay";
+import { useClassificationEnabled } from "@editor/hooks/useClassificationEnabled";
 import {
   FileSidebarGroupControls,
   useFileSidebarGroups,
-} from "@app/components/shared/fileSidebarGrouping";
-import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
-import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
-import BulkUploadToServerModal from "@app/components/shared/BulkUploadToServerModal";
-import { getFileOrigin } from "@app/components/filesPage/fileOrigin";
-import { VersionHistoryModal } from "@app/components/filesPage/VersionHistoryModal";
-import { DeleteFilesDialog } from "@app/components/filesPage/DeleteFilesDialog";
-import { SidebarChecklistSlot } from "@app/components/shared/SidebarChecklistSlot";
-import { fileStorage } from "@app/services/fileStorage";
-import { useBulkAddProgress } from "@app/services/bulkAddProgress";
-import { useFolderMembership } from "@app/hooks/useFolderMembership";
-import { useAllWatchedFolders } from "@app/hooks/useAllWatchedFolders";
-import { usePolicyFileBadges } from "@app/hooks/usePolicyFileBadges";
+  type FileSidebarGroup,
+} from "@editor/components/shared/fileSidebarGrouping";
+import BulkUploadToServerModal from "@editor/components/shared/BulkUploadToServerModal";
+import { getFileOrigin } from "@editor/components/filesPage/fileOrigin";
+import { VersionHistoryModal } from "@editor/components/filesPage/VersionHistoryModal";
+import { DeleteFilesDialog } from "@editor/components/filesPage/DeleteFilesDialog";
+import { ClearRecentsDialog } from "@editor/components/shared/ClearRecentsDialog";
+import { RenameFileDialog } from "@editor/components/shared/RenameFileDialog";
+import { duplicateStoredFile } from "@editor/utils/duplicateFile";
+import { SidebarChecklistSlot } from "@editor/components/shared/SidebarChecklistSlot";
+import { SidebarChat } from "@editor/components/chat/SidebarChat";
 import {
-  setWatchedFolderDraggedFileIds,
-  clearWatchedFolderDraggedFileIds,
-} from "@app/components/watchedFolders/watchedFolderDragState";
-import { WATCHED_FOLDERS_ENABLED } from "@app/constants/featureFlags";
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
-import "@app/components/shared/FileSidebar.css";
+  deleteServerFile,
+  type DeleteScope,
+} from "@editor/services/serverStorageDelete";
+import { fileStorage, onRecordUnreadable } from "@editor/services/fileStorage";
+import { renameStoredFile } from "@editor/services/renameStoredFile";
+import { downloadFileWithPolicy } from "@editor/services/exportWithPolicy";
+import { useOpenInNewWindow } from "@editor/extensions/openInNewWindow";
+import { openSuperSearch } from "@editor/components/shared/superSearch/openSuperSearch";
+import { alert } from "@editor/components/toast";
+import { useBulkAddProgress } from "@editor/services/bulkAddProgress";
+import { useIsScrolled } from "@editor/hooks/useIsScrolled";
+import { usePolicyFileBadges } from "@editor/hooks/usePolicyFileBadges";
+import { useCoalescedCallback } from "@editor/hooks/useCoalescedCallback";
+import { FolderTreeSidebar } from "@editor/components/filesPage/FolderTreeSidebar";
+import { useFilesPage } from "@editor/contexts/FilesPageContext";
+import type { FolderId, FolderRecord } from "@editor/types/folder";
+import { useToolEligibleFileIds } from "@editor/contexts/ToolFileEligibilityContext";
+import { useWorkbenchFileDrop } from "@editor/components/layout/useWorkbenchFileDrop";
+import { useDamagedFileRepair } from "@editor/contexts/DamagedFileRepairContext";
+import "@editor/components/shared/FileSidebar.css";
+import {
+  CONNECTED_ACCOUNTS_SETTINGS_PATH,
+  useOneDriveSave,
+} from "@editor/hooks/useOneDriveSave";
+import { hasUnsavedCloudChanges } from "@editor/services/oneDriveSave";
 
-const COLLAPSED_WIDTH = "3.5rem";
-const EXPANDED_WIDTH = "16.25rem"; // ~260px
+// Shared with the processor sidebar via tokens, so the two cannot drift.
+const SIDEBAR_WIDTH = "var(--sidebar-w)";
 
-// Inlined to avoid a circular import with WatchedFoldersRegistration.
-const WATCHED_FOLDER_VIEW_ID = "watchedFolder";
-const WATCHED_FOLDER_WORKBENCH_ID = "custom:watchedFolder";
+// Stable empty props for rows without policies, so the memoized
+// FileItem isn't re-rendered by a fresh `?? []` identity on every list render.
+const NO_POLICIES: never[] = [];
 
-// Stable empty props for rows without folders, so the memoized FileItem
-// isn't re-rendered by a fresh `?? []` identity on every list render.
-const NO_FOLDERS: never[] = [];
-
-/** Only surface the "Adding files…" progress row for drops big enough that the
- *  pre-dispatch scan is user-visible; small adds finish before it would paint. */
+/** Show pre-dispatch progress only for large drops; small imports finish before it paints. */
 const BULK_ADD_INDICATOR_MIN = 8;
 
 export interface FileSidebarProps {
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
   onOpenSettings?: () => void;
-  /** Accessible name override for the toggle button. */
-  toggleAriaLabel?: string;
-  /** Icon override for the toggle button (e.g. back-arrow on /files). */
-  toggleIcon?: React.ReactNode;
+  /** The quick nav rail owns the account control, so the footer drops its own row. */
+  accountHoisted?: boolean;
   /** Override the Open-from-computer handler (e.g. upload to /files folder). */
   onUploadFiles?: (files: File[]) => void | Promise<void>;
-  /** Override the Google Drive handler. */
-  onPickGoogleDriveFiles?: (files: File[]) => void | Promise<void>;
-  /** Override the Search row click (e.g. focus the /files search input). */
-  onSearchClick?: () => void;
-  /** Extra action row inserted under Open-from-computer (e.g. New folder). */
-  extraAction?: {
+  /** Publishes the sidebar's picker so the quick navigation rail can reuse it. */
+  onRegisterOpenFromComputer?: (open: (() => void) | null) => void;
+  onPickCloudFiles?: (files: File[]) => void | Promise<void>;
+  /** Action rows inserted under Open-from-computer (New folder, Refresh). A
+   *  control with more than one destination renders itself instead. */
+  extraActions?: Array<{
     icon: React.ReactNode;
     label: string;
     onClick: () => void;
     disabled?: boolean;
     disabledTooltip?: string;
     testId?: string;
-  };
+    render?: () => React.ReactNode;
+  }>;
 }
 
-/**
- * Slim "Adding files… X/Y" indicator during a bulk drop's pre-dispatch scan, so
- * a 200-file folder never looks frozen between drop and rows appearing. A
- * SEPARATE component so the per-file progress emissions re-render only this row
- * — not the whole sidebar (and its file list) hundreds of times per drop.
- */
+/** Isolates per-file progress updates from the sidebar's file-list renders. */
 function BulkAddProgressRow() {
   const { t } = useTranslation();
   const bulkAdd = useBulkAddProgress();
@@ -140,125 +143,497 @@ function BulkAddProgressRow() {
   );
 }
 
+/** Isolates library-state subscriptions from the sidebar used by every workspace. */
+function FolderTreeSection() {
+  const filesPage = useFilesPage();
+  return (
+    <div className="file-sidebar-folders-section sidebar-content-fade">
+      <FolderTreeSidebar
+        fileCounts={filesPage.fileCountsByFolder}
+        onRequestNewFolder={filesPage.openNewFolderDialog}
+        onRenameFolder={(folder: FolderRecord) =>
+          filesPage.openRenameFolderDialog(folder)
+        }
+        onDeleteFolder={filesPage.promptDeleteFolder}
+        onMoveFilesIntoFolder={async (
+          targetId: FolderId | null,
+          fileIds: FileId[],
+        ) => {
+          if (fileIds.length === 0) return;
+          await filesPage.moveFilesTo(fileIds, targetId);
+        }}
+      />
+    </div>
+  );
+}
+
+type SidebarAction = NonNullable<FileSidebarProps["extraActions"]>[number];
+
+function SidebarActionRow({ action }: { action: SidebarAction }) {
+  if (action.render) return <>{action.render()}</>;
+  const explainsDisabled = Boolean(action.disabled && action.disabledTooltip);
+  return (
+    <Tooltip
+      label={action.disabledTooltip ?? action.label}
+      position="right"
+      withinPortal
+      multiline={explainsDisabled}
+      w={explainsDisabled ? 220 : undefined}
+      // The tooltip explains why an already-labelled action is disabled.
+      disabled={!explainsDisabled}
+    >
+      <div
+        className={`file-sidebar-action-row${action.disabled ? " disabled" : ""}`}
+        data-testid={action.testId}
+        onClick={() => {
+          if (action.disabled) return;
+          action.onClick();
+        }}
+        role="button"
+        tabIndex={action.disabled ? -1 : 0}
+        aria-disabled={action.disabled}
+        aria-label={action.label}
+        onKeyDown={(e) => {
+          if (action.disabled) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            action.onClick();
+          }
+        }}
+      >
+        <span className="file-sidebar-action-icon">{action.icon}</span>
+        <span className="file-sidebar-action-label sidebar-content-fade">
+          {action.label}
+        </span>
+      </div>
+    </Tooltip>
+  );
+}
+
+function ClearRecentsButton({
+  onClick,
+  className,
+}: {
+  onClick: () => void;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ActionIcon
+      variant="quiet"
+      className={`file-sidebar-section-btn${className ? ` ${className}` : ""}`}
+      onClick={onClick}
+      title={t("fileSidebar.clearRecents.button", "Clear recents")}
+      aria-label={t("fileSidebar.clearRecents.button", "Clear recents")}
+      data-testid="file-sidebar-clear-recents"
+    >
+      <Icon name="trash" size={"1rem"} />
+    </ActionIcon>
+  );
+}
+
+interface LibraryHeaderProps {
+  stubs: StirlingFileStub[];
+  scrolled: boolean;
+  cloudPickers: CloudFilePicker[];
+  onCloudPick: (picker: CloudFilePicker) => void;
+  onAddFiles: () => void;
+  onOpenFilesPage: () => void;
+  /** Set only for a flat list; a grouped list carries it on its Recent group. */
+  onClearRecents?: () => void;
+}
+
+function LibraryHeader({
+  stubs,
+  scrolled,
+  cloudPickers,
+  onCloudPick,
+  onAddFiles,
+  onOpenFilesPage,
+  onClearRecents,
+}: LibraryHeaderProps) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="file-sidebar-section-header"
+      data-scrolled={scrolled || undefined}
+    >
+      <span className="file-sidebar-section-label">
+        {t("fileSidebar.library", "PDF Library")}
+      </span>
+      <FileSidebarGroupControls stubs={stubs} />
+      <ActionIcon
+        variant="quiet"
+        className="file-sidebar-section-btn file-sidebar-section-btn-external"
+        onClick={onOpenFilesPage}
+        title={t("fileSidebar.openFileManager", "Browse all files & folders")}
+        aria-label={t(
+          "fileSidebar.openFileManager",
+          "Browse all files & folders",
+        )}
+        data-testid="open-files-page"
+      >
+        <Icon name="maximize-2" size={"1rem"} />
+      </ActionIcon>
+      <ActionIcon
+        variant="quiet"
+        className="file-sidebar-section-btn file-sidebar-section-btn-search"
+        onClick={() => openSuperSearch(["files"])}
+        title={t("fileSidebar.searchFiles", "Search files")}
+        aria-label={t("fileSidebar.searchFiles", "Search files")}
+        data-testid="file-sidebar-search"
+      >
+        <Icon name="search" size={"1rem"} />
+      </ActionIcon>
+      {onClearRecents && <ClearRecentsButton onClick={onClearRecents} />}
+      {cloudPickers.length === 0 ? (
+        <ActionIcon
+          variant="quiet"
+          className="file-sidebar-section-btn file-sidebar-section-btn-add"
+          data-testid="pdf-library-add-files"
+          onClick={onAddFiles}
+          title={t("fileSidebar.addFiles", "Add files")}
+          aria-label={t("fileSidebar.addFiles", "Add files")}
+        >
+          <Icon name="plus" size={"1rem"} />
+        </ActionIcon>
+      ) : (
+        <Menu position="bottom-end" withinPortal shadow="md" width={220}>
+          <Menu.Target>
+            <ActionIcon
+              variant="quiet"
+              className="file-sidebar-section-btn file-sidebar-section-btn-add"
+              data-testid="pdf-library-add-files"
+              title={t("fileSidebar.addFiles", "Add files")}
+              aria-label={t("fileSidebar.addFiles", "Add files")}
+            >
+              <Icon name="plus" size={"1rem"} />
+            </ActionIcon>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item
+              leftSection={<Icon name="file-up" size={16} />}
+              onClick={onAddFiles}
+              data-testid="pdf-library-add-from-computer"
+            >
+              {t("fileSidebar.openFromComputer", "Open from computer")}
+            </Menu.Item>
+            {cloudPickers.map((picker) => (
+              <Menu.Item
+                key={picker.id}
+                leftSection={<Icon name={picker.icon} size={16} />}
+                onClick={() => onCloudPick(picker)}
+                data-testid={picker.testId}
+              >
+                {picker.actionLabel}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      )}
+    </div>
+  );
+}
+
+interface FileGroupSymbolProps {
+  icon?: IconName;
+  color?: string;
+  isOpen: boolean;
+}
+
+function FileGroupSymbol({ icon, color, isOpen }: FileGroupSymbolProps) {
+  return (
+    <span
+      className="file-sidebar-group-symbol"
+      data-has-icon={!!icon}
+      aria-hidden="true"
+    >
+      {icon && (
+        <Icon
+          name={icon}
+          size="1.05rem"
+          className="file-sidebar-group-icon"
+          style={color ? { color } : undefined}
+        />
+      )}
+      <Icon
+        name={isOpen ? "chevron-down" : "chevron-right"}
+        size="1.1rem"
+        className="file-sidebar-group-disclosure"
+      />
+    </span>
+  );
+}
+
+type RenderFileRow = (stub: StirlingFileStub) => React.ReactNode;
+
+interface FileGroupProps {
+  group: FileSidebarGroup;
+  isOpen: boolean;
+  onToggle: () => void;
+  renderFileRow: RenderFileRow;
+  /** A control beside the header; the header is itself a button, so it can't nest. */
+  action?: React.ReactNode;
+}
+
+function FileGroup({
+  group,
+  isOpen,
+  onToggle,
+  renderFileRow,
+  action,
+}: FileGroupProps) {
+  return (
+    <div className="file-sidebar-group">
+      <div className="file-sidebar-group-header-row">
+        <Button
+          variant="quiet"
+          fullWidth
+          justify="between"
+          className="file-sidebar-group-header"
+          onClick={onToggle}
+          aria-expanded={isOpen}
+          leftSection={
+            <FileGroupSymbol
+              icon={group.icon}
+              color={group.color}
+              isOpen={isOpen}
+            />
+          }
+          rightSection={
+            <span className="file-sidebar-group-count">
+              {group.stubs.length}
+            </span>
+          }
+        >
+          <span className="file-sidebar-group-label">{group.label}</span>
+        </Button>
+        {action}
+      </div>
+      <div className="file-sidebar-group-items">
+        {isOpen && group.stubs.map(renderFileRow)}
+      </div>
+    </div>
+  );
+}
+
+interface GroupedFileListProps {
+  groups: FileSidebarGroup[];
+  /** Owned by the sidebar so collapse state survives visits to the files page. */
+  groupOpen: Record<string, boolean>;
+  onGroupOpenChange: (id: string, open: boolean) => void;
+  renderFileRow: RenderFileRow;
+  total: number;
+  onViewAll: () => void;
+  /** Absent when nothing is clearable, which hides the button. */
+  onClearRecents?: () => void;
+}
+
+function GroupedFileList({
+  groups,
+  groupOpen,
+  onGroupOpenChange,
+  renderFileRow,
+  total,
+  onViewAll,
+  onClearRecents,
+}: GroupedFileListProps) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {groups.map((group) => {
+        const isOpen = groupOpen[group.id] ?? group.defaultExpanded;
+        return (
+          <FileGroup
+            key={group.id}
+            group={group}
+            isOpen={isOpen}
+            onToggle={() => onGroupOpenChange(group.id, !isOpen)}
+            renderFileRow={renderFileRow}
+            action={
+              group.id === "recent" && onClearRecents ? (
+                <ClearRecentsButton
+                  onClick={onClearRecents}
+                  className="file-sidebar-group-action"
+                />
+              ) : undefined
+            }
+          />
+        );
+      })}
+      <Button
+        variant="quiet"
+        fullWidth
+        justify="between"
+        className="file-sidebar-view-all"
+        onClick={onViewAll}
+        rightSection={<Icon name="chevron-right" size={"1rem"} />}
+      >
+        {t("fileSidebar.viewAll", "View all {{count}} files", {
+          count: total,
+        })}
+      </Button>
+    </>
+  );
+}
+
+interface LibraryFileListProps extends Omit<
+  GroupedFileListProps,
+  "groups" | "total" | "onViewAll"
+> {
+  loaded: boolean;
+  stubs: StirlingFileStub[];
+  groups: FileSidebarGroup[] | null;
+  scrollRef: RefCallback<HTMLElement>;
+  onOpenFilesPage: () => void;
+}
+
+function LibraryFileList({
+  loaded,
+  stubs,
+  groups,
+  scrollRef,
+  onOpenFilesPage,
+  ...grouping
+}: LibraryFileListProps) {
+  const { t } = useTranslation();
+  if (!loaded) {
+    return (
+      <div className="file-sidebar-loading">
+        <Loader size="sm" color="var(--c-text-subtle)" />
+      </div>
+    );
+  }
+  if (stubs.length === 0) {
+    return (
+      <div className="file-sidebar-empty">
+        <p className="file-sidebar-empty-text">
+          {t("fileSidebar.noFiles", "No files yet")}
+        </p>
+        <p className="file-sidebar-empty-hint">
+          {t("fileSidebar.dropHint", "Open files to get started")}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="file-sidebar-file-list" ref={scrollRef}>
+      {groups ? (
+        <GroupedFileList
+          groups={groups}
+          total={stubs.length}
+          onViewAll={onOpenFilesPage}
+          {...grouping}
+        />
+      ) : (
+        stubs.map(grouping.renderFileRow)
+      )}
+    </div>
+  );
+}
+
+interface FileLibrarySectionProps extends Omit<
+  LibraryFileListProps,
+  "scrollRef"
+> {
+  cloudPickers: CloudFilePicker[];
+  onCloudPick: (picker: CloudFilePicker) => void;
+  onAddFiles: () => void;
+}
+
+function FileLibrarySection({
+  cloudPickers,
+  onCloudPick,
+  onAddFiles,
+  ...list
+}: FileLibrarySectionProps) {
+  const { scrolled, scrollRef } = useIsScrolled();
+  return (
+    <div className="file-sidebar-files-section sidebar-content-fade">
+      <LibraryHeader
+        stubs={list.stubs}
+        scrolled={scrolled}
+        cloudPickers={cloudPickers}
+        onCloudPick={onCloudPick}
+        onAddFiles={onAddFiles}
+        onOpenFilesPage={list.onOpenFilesPage}
+        onClearRecents={list.groups ? undefined : list.onClearRecents}
+      />
+      <BulkAddProgressRow />
+      <LibraryFileList scrollRef={scrollRef} {...list} />
+    </div>
+  );
+}
+
 const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
   function FileSidebar(
     {
-      collapsed = false,
-      onToggleCollapse,
       onOpenSettings,
-      toggleAriaLabel,
-      toggleIcon,
+      accountHoisted = false,
       onUploadFiles,
-      onPickGoogleDriveFiles,
-      onSearchClick,
-      extraAction,
+      onRegisterOpenFromComputer,
+      onPickCloudFiles,
+      extraActions,
     },
     ref,
   ) {
     const { t } = useTranslation();
-    // Resolves a file's stored classification label id to its display name.
     const labelName = useLabelName();
     // Classification off (non-SaaS / AI-off) → never show the per-row label chip,
     // even if a stub carries labels from an imported PDF; keeps the row plain.
     const classificationEnabled = useClassificationEnabled();
-    const [searchActive, setSearchActive] = useState(false);
-    const [searchQuery, setSearchQuery] = useState("");
-    const searchInputRef = useRef<HTMLInputElement>(null);
     const nativeFileInputRef = useRef<HTMLInputElement>(null);
-    // State (not ref) so setting it triggers a re-render - avoids racing addFiles state updates.
+    // State schedules the viewer transition after the file enters the workspace.
     const [pendingViewFileId, setPendingViewFileId] = useState<string | null>(
       null,
     );
 
-    const navigate = useNavigate();
     const { config } = useAppConfig();
-    const {
-      isEnabled: isGoogleDriveEnabled,
-      openPicker: openGoogleDrivePicker,
-    } = useGoogleDrivePicker();
+    const cloudPickers = useCloudFilePickers();
+    const navigate = useNavigate();
     const { state } = useFileState();
     const { actions: fileActions } = useFileActions();
+    const damagedRepair = useDamagedFileRepair();
     const { actions: navActions } = useNavigationActions();
-    const { setCustomWorkbenchViewData, customWorkbenchViews } =
-      useToolWorkflow();
-    const { workbench: currentWorkbench, selectedTool } = useNavigationState();
-    const isWatchedFoldersActive =
-      currentWorkbench === WATCHED_FOLDER_WORKBENCH_ID;
-    // The folder currently open in the Watched Folders view (null = folder list/home).
-    const activeWatchedFolderId = (customWorkbenchViews.find(
-      (v) => v.id === WATCHED_FOLDER_VIEW_ID,
-    )?.data?.folderId ?? null) as string | null;
-    // fileId → folderId[] across all watch folders. In the Watched Folders view the
-    // sidebar tick reflects "already in the open folder" instead of workbench
-    // membership (which is meaningless there - a click sends to the folder, not
-    // the workbench). The same map drives the per-file membership dots.
-    const folderMembership = useFolderMembership();
-    const allFolders = useAllWatchedFolders();
+    const { workbench: currentWorkbench } = useNavigationState();
     const policyFileBadges = usePolicyFileBadges();
-    const folderById = useMemo(
-      () => new Map(allFolders.map((f) => [f.id, f])),
-      [allFolders],
-    );
-
-    const openWatchedFolders = useCallback(() => {
-      if (collapsed && onToggleCollapse) onToggleCollapse();
-      setCustomWorkbenchViewData(WATCHED_FOLDER_VIEW_ID, { folderId: null });
-      navActions.setWorkbench(WATCHED_FOLDER_WORKBENCH_ID as any);
-    }, [collapsed, onToggleCollapse, setCustomWorkbenchViewData, navActions]);
-
-    // Clicking a file's membership dot jumps straight into that folder.
-    const openWatchedFolder = useCallback(
-      (folderId: string) => {
-        if (collapsed && onToggleCollapse) onToggleCollapse();
-        setCustomWorkbenchViewData(WATCHED_FOLDER_VIEW_ID, { folderId });
-        navActions.setWorkbench(WATCHED_FOLDER_WORKBENCH_ID as any);
-      },
-      [collapsed, onToggleCollapse, setCustomWorkbenchViewData, navActions],
-    );
-
-    // In Watched Folders view, sidebar files can be dragged onto a folder card / drop
-    // zone (which read the watchedFolderFileId dataTransfer key).
-    const handleWatchedFolderDragStart = useCallback(
-      (e: React.DragEvent, fileId: FileId) => {
-        e.dataTransfer.setData("watchedFolderFileId", String(fileId));
-        e.dataTransfer.effectAllowed = "copy";
-        // Publish the id so drop targets can detect "already in folder" during
-        // dragover (dataTransfer values are unreadable then). Clear on dragend
-        // regardless of whether the drag ended in a drop or was cancelled.
-        setWatchedFolderDraggedFileIds([String(fileId)]);
-        const clear = () => {
-          clearWatchedFolderDraggedFileIds();
-          document.removeEventListener("dragend", clear);
-        };
-        document.addEventListener("dragend", clear);
-      },
-      [],
-    );
-    const isMultiTool =
-      currentWorkbench === "pageEditor" && selectedTool === "multiTool";
+    // The page editor lays out every open file, so an added file belongs there.
+    const staysOnAdd = currentWorkbench === "pageEditor";
     const { requestNavigation } = useNavigationGuard();
     const { activeFileId, setActiveFileId } = useViewer();
     const { addFiles } = useFileHandler();
     const indexedDB = useIndexedDB();
 
-    // Each auth layer derives its own displayName from its native user shape.
-    // Fall back to the proprietary REST endpoint only when the auth
-    // context yields nothing - then to "User" as a generic last resort.
-    const displayName = t("auth.displayName.user", "User");
+    const { displayName, profilePictureUrl, isAnonymous } =
+      useAccountIdentity();
+    const credits = useFreeCreditsSummary();
+    const openPlan = useOpenPlan();
 
-    const profilePictureUrl = useProfilePictureUrl();
-    const [pictureFailed, setPictureFailed] = useState(false);
-    useEffect(() => setPictureFailed(false), [profilePictureUrl]);
-    const showProfilePicture = !!profilePictureUrl && !pictureFailed;
-
-    // Leaf files = user-visible files (excludes intermediate tool outputs)
     const [allFileStubs, setAllFileStubs] = useState<StirlingFileStub[]>([]);
+    // Keep unreadable records so a reload can retry their bytes.
+    const [lostFileIds, setLostFileIds] = useState<ReadonlySet<string>>(
+      () => new Set(),
+    );
+    useEffect(
+      () =>
+        onRecordUnreadable((fileId) =>
+          setLostFileIds((prev) => new Set(prev).add(fileId)),
+        ),
+      [],
+    );
     const [stubsLoaded, setStubsLoaded] = useState(false);
-    // Kebab "Save to cloud" target; drives BulkUploadToServerModal.
+    const [ingestsInFlight, setIngestsInFlight] = useState(0);
+    const trackIngest = useCallback(async (ingest: () => Promise<void>) => {
+      setIngestsInFlight((n) => n + 1);
+      try {
+        await ingest();
+      } finally {
+        setIngestsInFlight((n) => n - 1);
+      }
+    }, []);
     const [saveToServerTarget, setSaveToServerTarget] = useState<
       StirlingFileStub[] | null
     >(null);
-    // Kebab "Version history" target; drives VersionHistoryModal.
     const [versionHistoryTarget, setVersionHistoryTarget] =
       useState<StirlingFileStub | null>(null);
     // Kebab "Delete" target when the file is on the cloud; drives the
@@ -266,111 +641,241 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
     const [deleteTarget, setDeleteTarget] = useState<StirlingFileStub | null>(
       null,
     );
+    // Fixed when the dialog opens, so files added while it is up aren't cleared.
+    const [clearTargets, setClearTargets] = useState<StirlingFileStub[] | null>(
+      null,
+    );
+    const [renameTarget, setRenameTarget] = useState<StirlingFileStub | null>(
+      null,
+    );
     // Storage gate: only offer Save-to-cloud when the server allows it and
     // the user is signed in (guests have no cloud library).
-    const storageEnabled = config?.storageEnabled === true;
+    const storageEnabled = config?.storageEnabled === true && !isAnonymous;
 
+    // Only the newest read may publish: coalesced refreshes overlap when a scan
+    // outlasts the window, and a slow one finishing last would otherwise
+    // overwrite the newer library with the state it started from.
+    const stubsGenRef = useRef(0);
     const refreshStubs = useCallback(async () => {
-      // Leaf files from IDB - same source as the file selection modal.
-      const stubs = await indexedDB.loadLeafMetadata();
-      const idbIds = new Set(stubs.map((s) => s.id as string));
+      const gen = ++stubsGenRef.current;
+      // `stubsLoaded` gates the spinner, so the `finally` below must set it on
+      // every path - callers never await this, so a rejection goes nowhere.
+      let stubs: StirlingFileStub[] = [];
+      try {
+        stubs = await indexedDB.loadLeafMetadata();
+      } catch (error) {
+        // Carry on with the in-memory workbench files: an unreadable library
+        // should cost the user their history, not the file they're working on.
+        console.error("Failed to read the file library from storage:", error);
+      }
+      if (gen !== stubsGenRef.current) return;
 
-      // Also include workbench files not yet flushed to IDB.
-      const pendingStubs = state.files.ids
-        .map((id) => state.files.byId[id])
-        .filter(
-          (stub): stub is NonNullable<typeof stub> =>
-            !!stub && stub.isLeaf !== false && !idbIds.has(stub.id as string),
+      try {
+        const idbIds = new Set(stubs.map((s) => s.id as string));
+
+        const pendingStubs = state.files.ids
+          .map((id) => state.files.byId[id])
+          .filter(
+            (stub): stub is NonNullable<typeof stub> =>
+              !!stub && stub.isLeaf !== false && !idbIds.has(stub.id as string),
+          );
+
+        const allStubs = [...stubs, ...pendingStubs];
+        // During a version swap, drop the superseded IDB leaf to avoid duplicate lineage keys.
+        const superseded = new Set(
+          allStubs.map((s) => s.parentFileId as string | undefined),
         );
-
-      const allStubs = [...stubs, ...pendingStubs];
-      // A version swap briefly lists both the old leaf (IDB) and its replacement (workbench); two stubs for one lineage collide on the row key and corrupt React reconciliation, so drop any stub another names as its parent.
-      const superseded = new Set(
-        allStubs.map((s) => s.parentFileId as string | undefined),
-      );
-      const currentStubs = allStubs.filter(
-        (s) => !superseded.has(s.id as string),
-      );
-      setAllFileStubs(
-        currentStubs.sort(
-          (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0),
-        ),
-      );
-      setStubsLoaded(true);
+        const currentStubs = allStubs.filter(
+          (s) => !superseded.has(s.id as string),
+        );
+        setAllFileStubs(
+          currentStubs.sort(
+            (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0),
+          ),
+        );
+      } finally {
+        if (gen === stubsGenRef.current) setStubsLoaded(true);
+      }
     }, [indexedDB, state.files.ids, state.files.byId]);
 
-    // Refresh on mount, workbench changes, or external IndexedDB writes —
-    // COALESCED. refreshStubs is a full IDB metadata scan, and it's re-created on
-    // every workspace change: during a big folder drop (or a policy wave) that's
-    // hundreds of triggers (per-file thumbnail hydrations, versioned deliveries),
-    // which uncoalesced means O(files²) IDB reads and a re-render storm. A short
-    // trailing throttle turns a burst into one scan per window; the first run
-    // fires immediately so mount/load isn't delayed.
     const indexedDBRevision = useIndexedDBRevision();
-    const lastRefreshAt = useRef(0);
+    useCoalescedCallback(refreshStubs, indexedDBRevision);
+
+    // The hook cancels timers but cannot cancel a started run, so unmount has to
+    // invalidate it here or a late scan would publish into a gone tree.
     useEffect(() => {
-      const REFRESH_COALESCE_MS = 300;
-      const wait = Math.max(
-        0,
-        lastRefreshAt.current + REFRESH_COALESCE_MS - Date.now(),
-      );
-      const timer = window.setTimeout(() => {
-        lastRefreshAt.current = Date.now();
-        void refreshStubs();
-      }, wait);
-      return () => window.clearTimeout(timer);
-    }, [refreshStubs, indexedDBRevision]);
+      return () => {
+        stubsGenRef.current++;
+      };
+    }, []);
 
-    // Kebab delete: local-only files go immediately (cheap, re-addable). When
-    // the file is also on the cloud, open the choice dialog so the user picks
-    // where to remove it from.
-    const handleSidebarDelete = useCallback(
-      async (fileId: FileId) => {
-        const stub = allFileStubs.find((s) => s.id === fileId);
-        const hasCloud =
-          !!stub &&
-          typeof stub.remoteStorageId === "number" &&
-          stub.remoteOwnedByCurrentUser === true;
-        if (hasCloud && stub) {
-          setDeleteTarget(stub);
-          return;
-        }
-        await fileActions.removeFiles([fileId], true);
-        await refreshStubs();
-      },
-      [allFileStubs, fileActions, refreshStubs],
-    );
+    // Server copies require a deletion-scope choice; local-only files delete immediately.
+    const handleSidebarDelete = useStableCallback(async (fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      const hasCloud =
+        !!stub &&
+        typeof stub.remoteStorageId === "number" &&
+        stub.remoteOwnedByCurrentUser === true;
+      if (hasCloud && stub) {
+        setDeleteTarget(stub);
+        return;
+      }
+      // Its superseded versions go too - see orphanedAncestorIds.
+      const orphans = await fileStorage.orphanedAncestorIds([fileId]);
+      await fileActions.removeFiles([fileId, ...orphans], true);
+      await refreshStubs();
+    });
 
-    const handleConfirmSidebarDelete = useCallback(
-      async () => {
+    const handleConfirmSidebarDelete = useStableCallback(
+      async (scope: DeleteScope) => {
         const stub = deleteTarget;
         if (!stub) return;
-        await fileActions.removeFiles([stub.id], true);
+        if (
+          (scope === "cloud" || scope === "everywhere") &&
+          typeof stub.remoteStorageId === "number" &&
+          stub.remoteOwnedByCurrentUser === true
+        ) {
+          await deleteServerFile(stub.remoteStorageId);
+        }
+        if (scope === "device" || scope === "everywhere") {
+          const orphans = await fileStorage.orphanedAncestorIds([stub.id]);
+          await fileActions.removeFiles([stub.id, ...orphans], true);
+        } else if (scope === "cloud") {
+          // Local copy kept - drop the dead remote pointer so the cloud badge
+          // clears (the sidebar doesn't reconcile with the server itself).
+          const cleared = {
+            remoteStorageId: undefined,
+            remoteStorageUpdatedAt: undefined,
+            remoteOwnedByCurrentUser: undefined,
+            remoteSharedViaLink: false,
+            remoteHasShareLinks: undefined,
+          };
+          fileActions.updateStirlingFileStub(stub.id, cleared);
+          await fileStorage.updateFileMetadata(stub.id, cleared);
+        }
         setDeleteTarget(null);
         await refreshStubs();
       },
-      [deleteTarget, fileActions, refreshStubs],
     );
 
-    // Kebab: open the upload-to-server modal for this one file.
-    const handleSaveToCloud = useCallback(
-      (fileId: FileId) => {
-        const stub = allFileStubs.find((s) => s.id === fileId);
-        if (stub) setSaveToServerTarget([stub]);
-      },
-      [allFileStubs],
-    );
+    const handleSaveToCloud = useStableCallback((fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (stub) setSaveToServerTarget([stub]);
+    });
 
-    // Kebab: open the version-history modal for this one file.
-    const handleVersionHistory = useCallback(
-      (fileId: FileId) => {
-        const stub = allFileStubs.find((s) => s.id === fileId);
-        if (stub) setVersionHistoryTarget(stub);
-      },
-      [allFileStubs],
-    );
+    const handleVersionHistory = useStableCallback((fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (stub) setVersionHistoryTarget(stub);
+    });
 
-    // Once a pending file lands in state, open it in the viewer.
+    const warnDataUnavailable = useStableCallback(() => {
+      alert({
+        alertType: "warning",
+        title: t("fileSidebar.dataLostTitle", "File data is unavailable"),
+        body: t(
+          "fileSidebar.dataLostBody",
+          "Couldn't find this file's contents. Add it again to keep working with it.",
+        ),
+        expandable: false,
+        durationMs: 6000,
+      });
+    });
+
+    // Kebab: download a copy (desktop saves via the native dialog). Routed
+    // through the policy wrapper so export policies enforce here too.
+    const handleDownload = useStableCallback(async (fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      const file = await fileStorage.getStirlingFile(fileId);
+      if (!file) {
+        warnDataUnavailable();
+        return;
+      }
+      try {
+        await downloadFileWithPolicy({
+          data: file,
+          filename: stub?.name ?? file.name,
+          fileId: fileId,
+        });
+      } catch (error) {
+        console.error("[FileSidebar] Download failed:", error);
+        alert({
+          alertType: "error",
+          title: t("fileSidebar.downloadFailed", "Download failed"),
+          body: error instanceof Error ? error.message : String(error),
+          expandable: false,
+        });
+      }
+    });
+
+    const oneDriveSave = useOneDriveSave();
+    const oneDriveHandlers = useMemo(() => {
+      const forStub =
+        (act: (stub: StirlingFileStub) => unknown) => (fileId: FileId) => {
+          const stub = allFileStubs.find((s) => s.id === fileId);
+          if (stub) void act(stub);
+        };
+      return {
+        save: forStub(oneDriveSave.save),
+        saveCopy: forStub(oneDriveSave.saveCopy),
+        saveToFolder: forStub(oneDriveSave.saveToFolder),
+        open: forStub(oneDriveSave.openInOneDrive),
+      };
+    }, [allFileStubs, oneDriveSave]);
+
+    const handleDuplicate = useStableCallback(async (fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (!stub) return;
+      try {
+        const copyId = await duplicateStoredFile(
+          stub,
+          allFileStubs.map((s) => s.name),
+          addFiles,
+        );
+        if (!copyId) {
+          warnDataUnavailable();
+          return;
+        }
+        await refreshStubs();
+      } catch (error) {
+        console.error("[FileSidebar] Duplicate failed:", error);
+        alert({
+          alertType: "error",
+          title: t("fileSidebar.duplicateFailed", "Could not duplicate file"),
+          body: error instanceof Error ? error.message : String(error),
+          expandable: false,
+        });
+      }
+    });
+
+    const handleRename = useStableCallback((fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (stub) setRenameTarget(stub);
+    });
+
+    const handleConfirmRename = useStableCallback(async (name: string) => {
+      const stub = renameTarget;
+      if (!stub) return;
+      const saved = await renameStoredFile(
+        stub,
+        name,
+        fileActions.updateStirlingFileStub,
+      );
+      if (!saved) {
+        throw new Error(
+          t("fileSidebar.rename.error", "Could not rename the file."),
+        );
+      }
+      setRenameTarget(null);
+      await refreshStubs();
+    });
+
+    // Desktop-only; a no-op stub on web, where this stays hidden.
+    const { canOpenInNewWindow, openInNewWindow } = useOpenInNewWindow();
+    const handleOpenInNewWindow = useStableCallback((fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (stub) openInNewWindow(stub);
+    });
+
     useEffect(() => {
       if (!pendingViewFileId) return;
       const isInWorkbench = state.files.ids.some(
@@ -383,18 +888,8 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
       }
     }, [pendingViewFileId, state.files.ids, setActiveFileId, navActions]);
 
-    // Memoized so an unrelated re-render (e.g. a policy-run store tick) keeps a
-    // stable array identity — avoids re-running the grouping memo + backfill effect.
-    const filteredFileStubs = useMemo(() => {
-      const q = searchQuery.trim().toLowerCase();
-      return q
-        ? allFileStubs.filter((stub) => stub.name.toLowerCase().includes(q))
-        : allFileStubs;
-    }, [allFileStubs, searchQuery]);
-
     // SaaS groups by classification label; core returns null → one flat, recency-sorted list.
-    const fileGroups = useFileSidebarGroups(filteredFileStubs);
-    // Workbench membership as a Set for O(1) per-row lookups (see renderFileRow).
+    const fileGroups = useFileSidebarGroups(allFileStubs);
     const workbenchIds = useMemo(
       () => new Set(state.files.ids.map((id) => id as string)),
       [state.files.ids],
@@ -403,13 +898,46 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
     // must key by their unique leaf id rather than the shared lineage (see renderFileRow).
     const lineageCounts = useMemo(() => {
       const counts = new Map<string, number>();
-      for (const s of filteredFileStubs) {
-        const k = (s.originalFileId ?? s.id) as string;
+      for (const s of allFileStubs) {
+        const k = s.originalFileId ?? s.id;
         counts.set(k, (counts.get(k) ?? 0) + 1);
       }
       return counts;
-    }, [filteredFileStubs]);
-    // Per-group expand/collapse, falling back to each group's default until toggled.
+    }, [allFileStubs]);
+    // Foldered files are kept: the user filed them deliberately.
+    const clearableStubs = useMemo(
+      () => allFileStubs.filter((s) => s.folderId == null),
+      [allFileStubs],
+    );
+    const openClearTargetIds = useMemo(() => {
+      const open = new Set(state.files.ids.map(String));
+      return new Set(
+        (clearTargets ?? []).filter((s) => open.has(s.id)).map((s) => s.id),
+      );
+    }, [clearTargets, state.files.ids]);
+    const handleConfirmClearRecents = useCallback(
+      async (skipOpen: boolean) => {
+        const removed = await fileActions.clearRecentFiles(
+          (clearTargets ?? []).map((s) => s.id),
+          skipOpen ? new Set(state.files.ids.map(String)) : undefined,
+        );
+        // A cleared file's unsaved changes went with it; left set, the flag would
+        // prompt about them on the next navigation.
+        if (activeFileId && removed.includes(activeFileId as FileId)) {
+          navActions.setHasUnsavedChanges(false);
+        }
+        await refreshStubs();
+      },
+      [
+        clearTargets,
+        state.files.ids,
+        fileActions,
+        refreshStubs,
+        activeFileId,
+        navActions,
+      ],
+    );
+
     const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
     const setGroupOpenState = useCallback(
       (id: string, open: boolean) =>
@@ -417,137 +945,140 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
       [],
     );
 
-    // Handle search activation
-    const handleSearchClick = useCallback(() => {
-      if (onSearchClick) {
-        onSearchClick();
-        return;
-      }
-      if (collapsed && onToggleCollapse) {
-        onToggleCollapse();
-      }
-      setSearchActive(true);
-    }, [collapsed, onToggleCollapse, onSearchClick]);
+    const reportUploadFailure = useCallback(
+      (err: unknown) =>
+        alert({
+          alertType: "error",
+          title: t("fileSidebar.uploadFailedTitle", "Upload failed"),
+          body:
+            err instanceof Error
+              ? err.message
+              : t(
+                  "fileSidebar.uploadFailedBody",
+                  "Could not add the selected files.",
+                ),
+          isPersistentPopup: false,
+        }),
+      [t],
+    );
 
-    const handleSearchClose = useCallback(() => {
-      setSearchActive(false);
-      setSearchQuery("");
-    }, []);
-
-    useEffect(() => {
-      if (searchActive && searchInputRef.current) {
-        searchInputRef.current.focus();
-      }
-    }, [searchActive]);
-
-    // Handle Google Drive
-    const handleGoogleDriveClick = useCallback(async () => {
-      if (!isGoogleDriveEnabled) return;
-      const files = await openGoogleDrivePicker({ multiple: true });
-      if (files.length === 0) return;
-      if (onPickGoogleDriveFiles) {
-        await onPickGoogleDriveFiles(files);
-        return;
-      }
-      await addFiles(files);
-      if (!isMultiTool) {
-        navActions.setWorkbench(files.length === 1 ? "viewer" : "fileEditor");
-      }
-    }, [
-      isGoogleDriveEnabled,
-      openGoogleDrivePicker,
-      addFiles,
-      navActions,
-      isMultiTool,
-      onPickGoogleDriveFiles,
-    ]);
-
-    // Toggle file in/out of workbench
-    const handleFileClick = useCallback(
-      async (fileId: FileId) => {
-        const stub = allFileStubs.find((s) => s.id === fileId);
-        if (!stub) return;
-
-        // In the Watched Folders view a click sends the file into the open folder
-        // (mirrors how a click toggles a file into the active workbench elsewhere).
-        // On the folder list (no folder open) it's a no-op so browsing isn't disrupted.
-        if (isWatchedFoldersActive) {
-          if (activeWatchedFolderId) {
-            setCustomWorkbenchViewData(WATCHED_FOLDER_VIEW_ID, {
-              folderId: activeWatchedFolderId,
-              pendingFileId: stub.id,
-            });
-          }
-          return;
-        }
-
-        const workbenchFileId = state.files.ids.find(
-          (id) => (id as string) === (stub.id as string),
-        );
-
-        if (workbenchFileId) {
-          // If this is the file currently open in the viewer, route through the
-          // navigation guard so the save modal fires when there are unsaved changes.
-          const isCurrentlyViewed = workbenchFileId === viewedWorkbenchId;
-          if (isCurrentlyViewed) {
-            requestNavigation(() => {
-              void fileActions.removeFiles([workbenchFileId], false);
-            });
-            return;
-          }
-          await fileActions.removeFiles([workbenchFileId], false);
-        } else {
-          // Re-add by stub to preserve its ID - addFiles() would create a new UUID + IDB entry.
-          const workbenchCount = state.files.ids.length;
-
-          if (workbenchCount > 0 && currentWorkbench === "viewer") {
-            navActions.setWorkbench("fileEditor");
-          }
-
-          await fileActions.addStirlingFileStubs([stub]);
-
-          if (isMultiTool) {
-            fileActions.setSelectedFiles([
-              ...state.ui.selectedFileIds,
-              stub.id,
-            ]);
-          } else {
-            if (workbenchCount === 0) {
-              navActions.setWorkbench("viewer");
-            } else {
-              navActions.setWorkbench("fileEditor");
+    const handleCloudPick = useCallback(
+      async (picker: CloudFilePicker) => {
+        const files = await picker.openPicker({ multiple: true });
+        if (files.length === 0) return;
+        try {
+          await trackIngest(async () => {
+            if (onPickCloudFiles) {
+              await onPickCloudFiles(files);
+              return;
             }
-          }
+            await addFiles(files);
+            if (!staysOnAdd) {
+              navActions.setWorkbench(
+                files.length === 1 ? "viewer" : "fileEditor",
+              );
+            }
+          });
+        } catch (err) {
+          console.error("[FileSidebar] Cloud file ingest failed", err);
+          reportUploadFailure(err);
         }
       },
       [
-        allFileStubs,
-        state.files.ids,
-        state.ui.selectedFileIds,
-        fileActions,
+        trackIngest,
+        addFiles,
         navActions,
-        currentWorkbench,
-        activeFileId,
-        requestNavigation,
-        isMultiTool,
-        isWatchedFoldersActive,
-        activeWatchedFolderId,
-        setCustomWorkbenchViewData,
+        staysOnAdd,
+        onPickCloudFiles,
+        reportUploadFailure,
       ],
     );
+
+    const failedPicker = cloudPickers.find((picker) => picker.error);
+    useEffect(() => {
+      if (!failedPicker?.error) return;
+      alert({
+        alertType: "error",
+        title: failedPicker.failedTitle,
+        body: failedPicker.error,
+        expandable: false,
+        durationMs: 8000,
+        ...(failedPicker.reconnectNeeded
+          ? {
+              buttonText: t("oneDriveSave.reconnect", "Reconnect"),
+              buttonCallback: () => navigate(CONNECTED_ACCOUNTS_SETTINGS_PATH),
+            }
+          : {}),
+      });
+      failedPicker.clearError();
+    }, [failedPicker, navigate, t]);
+
+    const handleFileClick = useStableCallback(async (fileId: FileId) => {
+      const stub = allFileStubs.find((s) => s.id === fileId);
+      if (!stub) return;
+
+      // Its bytes are gone; opening it can only fail. Say so instead of a
+      // click that goes nowhere.
+      if (stub.dataUnavailable || lostFileIds.has(fileId)) {
+        alert({
+          alertType: "warning",
+          title: t("fileSidebar.dataLostTitle", "File data is unavailable"),
+          body: t(
+            "fileSidebar.dataLostBody",
+            "Couldn't find this file's contents. Add it again to keep working with it.",
+          ),
+          expandable: false,
+          durationMs: 6000,
+        });
+        return;
+      }
+
+      const workbenchFileId = state.files.ids.find(
+        (id) => (id as string) === (stub.id as string),
+      );
+
+      if (workbenchFileId) {
+        // If this is the file currently open in the viewer, route through the
+        // navigation guard so the save modal fires when there are unsaved changes.
+        const isCurrentlyViewed = workbenchFileId === viewedWorkbenchId;
+        if (isCurrentlyViewed) {
+          requestNavigation(() => {
+            void fileActions.removeFiles([workbenchFileId], false);
+          });
+          return;
+        }
+        await fileActions.removeFiles([workbenchFileId], false);
+      } else {
+        // Re-add by stub to preserve its ID - addFiles() would create a new UUID + IDB entry.
+        const workbenchCount = state.files.ids.length;
+
+        if (workbenchCount > 0 && currentWorkbench === "viewer") {
+          navActions.setWorkbench("fileEditor");
+        }
+
+        await fileActions.addStirlingFileStubs([stub], { selectFiles: true });
+
+        if (!staysOnAdd) {
+          if (workbenchCount === 0) {
+            navActions.setWorkbench("viewer");
+          } else {
+            navActions.setWorkbench("fileEditor");
+          }
+        }
+      }
+    });
 
     // Which file is currently open in the viewer - stable ID, never index-derived.
     const viewedWorkbenchId =
       currentWorkbench === "viewer" ? activeFileId : null;
 
-    const handleEyeClick = useCallback(
+    const handleEyeClick = useStableCallback(
       async (fileId: FileId, _e: React.MouseEvent) => {
         const stub = allFileStubs.find((s) => s.id === fileId);
         if (!stub) return;
 
         const isCurrentlyViewed = !!(
-          viewedWorkbenchId &&
-          (viewedWorkbenchId as string) === (stub.id as string)
+          viewedWorkbenchId && viewedWorkbenchId === (stub.id as string)
         );
 
         if (isCurrentlyViewed) {
@@ -567,11 +1098,13 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
             if (state.files.ids.length > 0 && currentWorkbench === "viewer") {
               navActions.setWorkbench("fileEditor");
             }
-            await fileActions.addStirlingFileStubs([stub]);
+            await fileActions.addStirlingFileStubs([stub], {
+              selectFiles: true,
+            });
           }
 
           // Route through pendingViewFileId so both setActiveFileIndex + setWorkbench fire together.
-          setPendingViewFileId(stub.id as string);
+          setPendingViewFileId(stub.id);
         };
 
         if (currentWorkbench === "viewer" && viewedWorkbenchId) {
@@ -582,167 +1115,142 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
           await performSwitch();
         }
       },
-      [
-        allFileStubs,
-        viewedWorkbenchId,
-        state.files.ids,
-        fileActions,
-        navActions,
-        currentWorkbench,
-        setPendingViewFileId,
-        requestNavigation,
-      ],
     );
 
     // Shared ingest path for both the native picker and drag-and-drop.
     // Per-tool validation happens downstream.
-    const ingestFiles = useCallback(
-      async (files: File[]) => {
-        if (files.length === 0) return;
+    const ingestFiles = useStableCallback(async (files: File[]) => {
+      if (files.length === 0) return;
+      await trackIngest(async () => {
         if (onUploadFiles) {
           await onUploadFiles(files);
-        } else {
-          await addFiles(files);
-          if (!isMultiTool) {
-            navActions.setWorkbench(
-              files.length === 1 ? "viewer" : "fileEditor",
-            );
-          }
+          return;
+        }
+        await addFiles(files);
+        // A tool that pinned its own workbench surface owns it - switching to
+        // the viewer here strands the upload outside the tool being used.
+        if (!staysOnAdd && !currentWorkbench.startsWith("custom:")) {
+          navActions.setWorkbench(files.length === 1 ? "viewer" : "fileEditor");
+        }
+      });
+    });
+
+    const handleNativeFilePick = useStableCallback(
+      async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const input = e.target;
+        try {
+          await ingestFiles(Array.from(input.files ?? []));
+        } catch (err) {
+          console.error("[FileSidebar] Native file pick failed", err);
+          reportUploadFailure(err);
+        } finally {
+          input.value = "";
         }
       },
-      [addFiles, navActions, isMultiTool, onUploadFiles],
     );
 
-    const handleNativeFilePick = useCallback(
-      async (e: React.ChangeEvent<HTMLInputElement>) => {
-        await ingestFiles(Array.from(e.target.files ?? []));
-        e.target.value = "";
-      },
-      [ingestFiles],
-    );
+    const openNativeFilePicker = useStableCallback(() => {
+      void openFilesFromDisk({
+        onFallbackOpen: () => nativeFileInputRef.current?.click(),
+      })
+        .then(ingestFiles)
+        .catch((err) => {
+          console.error("[FileSidebar] Native file pick failed", err);
+          reportUploadFailure(err);
+        });
+    });
 
-    // Native OS file drop onto the sidebar - mirrors the workbench drop zone.
-    // Only react to OS file drags ("Files" type); internal element drags (e.g.
-    // watched-folder file moves) set their own dataTransfer keys and must pass
-    // through untouched.
-    const [isFileDragOver, setIsFileDragOver] = useState(false);
-    const dragDepth = useRef(0);
+    useEffect(() => {
+      if (!onRegisterOpenFromComputer) return;
+      onRegisterOpenFromComputer(openNativeFilePicker);
+      return () => onRegisterOpenFromComputer(null);
+    }, [onRegisterOpenFromComputer, openNativeFilePicker]);
 
-    const isNativeFileDrag = (e: React.DragEvent) =>
-      Array.from(e.dataTransfer.types).includes("Files");
+    // Drops here go through the workbench's target, whose overlay covers the
+    // workbench rather than this sidebar.
+    const dropHandlers = useWorkbenchFileDrop(true);
 
-    const handleDragEnter = useCallback((e: React.DragEvent) => {
-      if (!isNativeFileDrag(e)) return;
-      e.preventDefault();
-      dragDepth.current += 1;
-      setIsFileDragOver(true);
-    }, []);
+    const eligibleFileIds = useToolEligibleFileIds();
 
-    const handleDragOver = useCallback((e: React.DragEvent) => {
-      if (!isNativeFileDrag(e)) return;
-      // Required so the browser fires `drop` rather than opening the file.
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-    }, []);
-
-    const handleDragLeave = useCallback((e: React.DragEvent) => {
-      if (!isNativeFileDrag(e)) return;
-      // dragenter/leave fire per child element; the counter keeps the overlay
-      // stable until the cursor genuinely leaves the sidebar.
-      dragDepth.current -= 1;
-      if (dragDepth.current <= 0) {
-        dragDepth.current = 0;
-        setIsFileDragOver(false);
-      }
-    }, []);
-
-    const handleDrop = useCallback(
-      async (e: React.DragEvent) => {
-        if (!isNativeFileDrag(e)) return;
-        e.preventDefault();
-        dragDepth.current = 0;
-        setIsFileDragOver(false);
-        await ingestFiles(Array.from(e.dataTransfer.files ?? []));
-      },
-      [ingestFiles],
-    );
-
-    const shouldHideGoogleDrive =
-      !isGoogleDriveEnabled && config?.hideDisabledToolsGoogleDrive;
-
-    const width = collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
-
-    // Render one file row (shared by the flat list and the grouped SaaS layout).
     const renderFileRow = (stub: StirlingFileStub) => {
-      // O(1) membership instead of a per-row linear scan of the workbench ids.
-      const isInWorkbench = workbenchIds.has(stub.id as string);
-      const workbenchFileId = isInWorkbench ? (stub.id as FileId) : undefined;
-      const isSelected = isWatchedFoldersActive
-        ? activeWatchedFolderId != null &&
-        (folderMembership
-          .get(stub.id as string)
-          ?.includes(activeWatchedFolderId) ??
-          false)
-        : isInWorkbench;
-      const showFolderDots =
-        WATCHED_FOLDERS_ENABLED &&
-        isWatchedFoldersActive &&
-        activeWatchedFolderId === null;
-      const memberFolders = showFolderDots
-        ? (folderMembership.get(stub.id as string) ?? [])
-          .map((fid) => folderById.get(fid))
-          .filter((f): f is NonNullable<typeof f> => !!f)
-          .map((f) => ({
-            id: f.id,
-            name: f.name,
-            accentColor: f.accentColor,
-          }))
-        : NO_FOLDERS;
+      const isInWorkbench = workbenchIds.has(stub.id);
+      const workbenchFileId = isInWorkbench ? stub.id : undefined;
       const isViewedInViewer = !!(
         viewedWorkbenchId && viewedWorkbenchId === (stub.id as string)
       );
       const isActive = isViewedInViewer;
       const isEncryptedFile = stub.processedFile?.isEncrypted === true;
-      const thumbnailUrl = isEncryptedFile
-        ? undefined
-        : (workbenchFileId
+      const thumbnailUrl =
+        (workbenchFileId
           ? state.files.byId[workbenchFileId]?.thumbnailUrl
           : undefined) || stub.thumbnailUrl;
       const fileOrigin = getFileOrigin(stub);
-      // Key by lineage (originalFileId) so a version swap updates the row in place instead of
-      // remounting. But a 1-input→many-output op (split) yields sibling leaves that share one
-      // originalFileId; those would collide on the key, so fall back to the unique leaf id when a
-      // lineage is present more than once.
-      const lineageKey = (stub.originalFileId ?? stub.id) as string;
+      const dataUnavailable =
+        stub.dataUnavailable === true || lostFileIds.has(stub.id);
+      // Damage is detected while hydrating, so only workbench files carry it.
+      const isDamaged = workbenchFileId
+        ? state.files.byId[workbenchFileId]?.processedFile?.isDamaged === true
+        : false;
+      // Lineage keys preserve rows across version changes; split siblings need unique leaf IDs.
+      const lineageKey = stub.originalFileId ?? stub.id;
       const rowKey =
         (lineageCounts.get(lineageKey) ?? 0) > 1
           ? (stub.id as string)
           : lineageKey;
       return (
         <FileItem
+          isToolSkipped={
+            isInWorkbench &&
+            eligibleFileIds !== null &&
+            !eligibleFileIds.has(stub.id)
+          }
           key={rowKey}
           fileId={stub.id}
           name={stub.name}
           size={stub.size}
           lastModified={stub.lastModified}
-          isSelected={isSelected}
+          isSelected={isInWorkbench}
           isActive={isActive}
           isViewedInViewer={isViewedInViewer}
           thumbnailUrl={thumbnailUrl}
+          isEncrypted={isEncryptedFile}
           onClick={handleFileClick}
           onEyeClick={handleEyeClick}
-          draggable={isWatchedFoldersActive}
-          onDragStart={handleWatchedFolderDragStart}
-          folders={memberFolders}
-          onFolderClick={openWatchedFolder}
-          policies={policyFileBadges.get(stub.id as string) ?? []}
-          onDelete={isWatchedFoldersActive ? undefined : handleSidebarDelete}
-          onSaveToCloud={isWatchedFoldersActive ? undefined : handleSaveToCloud}
+          dataUnavailable={dataUnavailable}
+          isDamaged={isDamaged}
+          onRepair={damagedRepair?.repair}
+          policies={policyFileBadges.get(stub.id) ?? NO_POLICIES}
+          onDelete={handleSidebarDelete}
+          onDownload={handleDownload}
+          onRename={handleRename}
+          onDuplicate={handleDuplicate}
+          onOpenInNewWindow={
+            canOpenInNewWindow(stub) ? handleOpenInNewWindow : undefined
+          }
+          onSaveToCloud={handleSaveToCloud}
           canSaveToCloud={storageEnabled && fileOrigin !== "shared-with-me"}
           isUploadedToCloud={fileOrigin === "cloud"}
-          onVersionHistory={
-            isWatchedFoldersActive ? undefined : handleVersionHistory
+          hasOneDriveOrigin={Boolean(stub.cloudOrigin)}
+          oneDriveUnsaved={
+            oneDriveSave.available && hasUnsavedCloudChanges(stub)
           }
+          oneDriveName={stub.cloudOrigin?.name}
+          onOpenInOneDrive={
+            stub.cloudOrigin?.webUrl ? oneDriveHandlers.open : undefined
+          }
+          savingToOneDrive={oneDriveSave.saving === stub.id}
+          onSaveToOneDrive={
+            oneDriveSave.available ? oneDriveHandlers.save : undefined
+          }
+          onSaveCopyToOneDrive={
+            oneDriveSave.available ? oneDriveHandlers.saveCopy : undefined
+          }
+          onSaveToOneDriveFolder={
+            oneDriveSave.canSaveToFolder
+              ? oneDriveHandlers.saveToFolder
+              : undefined
+          }
+          onVersionHistory={handleVersionHistory}
           hasVersionHistory={(stub.versionNumber ?? 1) > 1}
           primaryLabel={
             classificationEnabled && stub.classificationLabels?.[0]
@@ -753,497 +1261,91 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
       );
     };
 
+    const sidebarActions: NonNullable<FileSidebarProps["extraActions"]> = [
+      ...(currentWorkbench === "myFiles"
+        ? [
+            {
+              icon: <Icon name="plus" />,
+              label: t("fileSidebar.addFiles", "Add files"),
+              onClick: openNativeFilePicker,
+              testId: "pdf-library-add-files",
+            },
+            ...cloudPickers.map((picker) => ({
+              icon: <Icon name={picker.icon} />,
+              label: picker.actionLabel,
+              onClick: () => void handleCloudPick(picker),
+              testId: picker.testId,
+            })),
+          ]
+        : []),
+      ...(extraActions ?? []),
+    ];
+
     return (
       <div
         ref={ref}
         className="file-sidebar"
-        style={{ width, minWidth: width, maxWidth: width }}
-        data-collapsed={collapsed}
+        style={{
+          width: SIDEBAR_WIDTH,
+          minWidth: SIDEBAR_WIDTH,
+          maxWidth: SIDEBAR_WIDTH,
+        }}
         data-sidebar="file-sidebar"
         data-tour="quick-access-bar"
-        data-file-drag-over={isFileDragOver || undefined}
-        onDragEnter={handleDragEnter}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
+        {...dropHandlers}
       >
-        {isFileDragOver && (
-          <div className="file-sidebar-drop-overlay" aria-hidden="true">
-            <UploadFileIcon className="file-sidebar-drop-overlay-icon" />
-            {!collapsed && (
-              <span className="file-sidebar-drop-overlay-text">
-                {t("fileSidebar.dropToAdd", "Drop files to add")}
-              </span>
-            )}
-          </div>
-        )}
         <div className="file-sidebar-inner">
-          {/* Header: hamburger + branding */}
-          <Tooltip
-            label={toggleAriaLabel ?? t("fileSidebar.expand", "Expand sidebar")}
-            position="right"
-            withinPortal
-            disabled={!collapsed}
-          >
-            <div
-              className="file-sidebar-header"
-              onClick={() => onToggleCollapse?.()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onToggleCollapse?.();
-                }
-              }}
-              aria-label={
-                toggleAriaLabel ??
-                (collapsed
-                  ? t("fileSidebar.expand", "Expand sidebar")
-                  : t("fileSidebar.collapse", "Collapse sidebar"))
-              }
-            >
-              {/* Wrapper carries sizing; data-toggle-flip-rtl flips icon in RTL. */}
-              <span
-                className="file-sidebar-menu-icon"
-                data-toggle-flip-rtl={toggleIcon ? "true" : undefined}
-              >
-                {toggleIcon ?? <MenuIcon />}
-              </span>
-              {!collapsed && (
-                <Wordmark
-                  alt="Stirling PDF"
-                  className="file-sidebar-brand-text sidebar-content-fade"
-                />
-              )}
-              {!collapsed && (
-                // The header row itself toggles collapse; stop the switcher's
-                // clicks and key presses from reaching it.
-                <span
-                  className="file-sidebar-app-switch sidebar-content-fade"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                >
-                  <AppSwitcher />
-                </span>
-              )}
-            </div>
-          </Tooltip>
+          <SidebarHeader />
 
-          {/* Search row */}
-          <Tooltip
-            label={t("fileSidebar.search", "Search")}
-            position="right"
-            withinPortal
-            disabled={!collapsed}
+          <input
+            ref={nativeFileInputRef}
+            type="file"
+            multiple
+            // The global workspace accepts all formats for conversion, merging and extraction.
+            style={{ display: "none" }}
+            onChange={handleNativeFilePick}
+            data-testid="file-input"
+          />
+
+          <NavSurface
+            className="file-sidebar-controls"
+            hidden={sidebarActions.length === 0}
           >
+            {sidebarActions.map((action) => (
+              <SidebarActionRow key={action.label} action={action} />
+            ))}
+          </NavSurface>
+
+          <NavSurface className="file-sidebar-files-box">
             <div
-              className={`file-sidebar-search-row${searchActive && !collapsed ? " active" : ""}`}
-              onClick={!searchActive ? handleSearchClick : undefined}
-              role={!searchActive ? "button" : undefined}
-              tabIndex={!searchActive ? 0 : undefined}
-              onKeyDown={
-                !searchActive
-                  ? (e) => e.key === "Enter" && handleSearchClick()
-                  : undefined
-              }
+              className="file-sidebar-scroll"
+              aria-busy={ingestsInFlight > 0}
             >
-              {searchActive && !collapsed ? (
-                <CloseIcon
-                  className="file-sidebar-search-icon"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleSearchClose();
-                  }}
-                />
+              {currentWorkbench === "myFiles" ? (
+                <FolderTreeSection />
               ) : (
-                <SearchIcon className="file-sidebar-search-icon" />
+                <FileLibrarySection
+                  loaded={stubsLoaded}
+                  stubs={allFileStubs}
+                  groups={fileGroups}
+                  groupOpen={groupOpen}
+                  onGroupOpenChange={setGroupOpenState}
+                  renderFileRow={renderFileRow}
+                  cloudPickers={cloudPickers}
+                  onCloudPick={(picker) => void handleCloudPick(picker)}
+                  onAddFiles={openNativeFilePicker}
+                  onOpenFilesPage={() => navActions.setWorkbench("myFiles")}
+                  onClearRecents={
+                    clearableStubs.length > 0
+                      ? () => setClearTargets(clearableStubs)
+                      : undefined
+                  }
+                />
               )}
-              {!collapsed &&
-                (searchActive ? (
-                  <input
-                    ref={searchInputRef}
-                    className="file-sidebar-search-input sidebar-content-fade"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={t(
-                      "fileSidebar.searchPlaceholder",
-                      "Search files...",
-                    )}
-                    onClick={(e) => e.stopPropagation()}
-                  />
-                ) : (
-                  <span className="file-sidebar-search-label sidebar-content-fade">
-                    {t("fileSidebar.search", "Search")}
-                  </span>
-                ))}
             </div>
-          </Tooltip>
-
-          {/* Scrollable content */}
-          <div className="file-sidebar-scroll">
-            {/* Hidden native file input - kept outside the !collapsed gate so
-                the "Open from computer" row below (always rendered) can fire
-                it in either sidebar state without a silent no-op. */}
-            <input
-              ref={nativeFileInputRef}
-              type="file"
-              multiple
-              // No `accept` filter - this picker feeds the global workspace,
-              // not a specific tool, so users may legitimately upload PNGs,
-              // ZIPs, etc. for the convert/merge/extract tools to handle.
-              style={{ display: "none" }}
-              onChange={handleNativeFilePick}
-              data-testid="file-input"
-            />
-            {/* Open from Computer + My Files + Google Drive */}
-            {/* Tooltips only fire when collapsed - when expanded the visible
-                text label below already identifies each row, so a tooltip
-                would just flash a duplicate. Distinct icons (UploadFile for
-                "Open from computer" vs FolderOpen for "My Files") so the
-                collapsed rail isn't two identical folder icons either. */}
-            <Tooltip
-              label={t("fileSidebar.openFromComputer", "Open from computer")}
-              position="right"
-              withinPortal
-              disabled={!collapsed}
-            >
-              <div
-                className="file-sidebar-action-row"
-                // `files-button` is the long-standing upload entry-point
-                // testid: click + setInputFiles on `file-input` above. Tour
-                // anchor lives here too - the tour now spotlights the native
-                // picker shortcut rather than the old modal.
-                data-testid="files-button"
-                data-tour="files-button"
-                onClick={() => {
-                  // "Open from computer" goes straight to the native OS file
-                  // picker. The full file manager (recent + drives + folders)
-                  // is reachable via "My Files" below.
-                  nativeFileInputRef.current?.click();
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label={t(
-                  "fileSidebar.openFromComputer",
-                  "Open from computer",
-                )}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    nativeFileInputRef.current?.click();
-                  }
-                }}
-              >
-                <UploadFileIcon className="file-sidebar-action-icon" />
-                {!collapsed && (
-                  <span className="file-sidebar-action-label sidebar-content-fade">
-                    {t("fileSidebar.openFromComputer", "Open from computer")}
-                  </span>
-                )}
-              </div>
-            </Tooltip>
-
-            {extraAction && (
-              <Tooltip
-                label={extraAction.disabledTooltip ?? extraAction.label}
-                position="right"
-                withinPortal
-                // Only force a wide multiline box when the long disabled
-                // reason is shown; the short label fits one line.
-                multiline={Boolean(
-                  extraAction.disabled && extraAction.disabledTooltip,
-                )}
-                w={
-                  extraAction.disabled && extraAction.disabledTooltip
-                    ? 220
-                    : undefined
-                }
-                disabled={
-                  !collapsed &&
-                  !(extraAction.disabled && extraAction.disabledTooltip)
-                }
-              >
-                <div
-                  className={`file-sidebar-action-row${extraAction.disabled ? " disabled" : ""}`}
-                  data-testid={extraAction.testId}
-                  onClick={() => {
-                    if (extraAction.disabled) return;
-                    extraAction.onClick();
-                  }}
-                  role="button"
-                  tabIndex={extraAction.disabled ? -1 : 0}
-                  aria-disabled={extraAction.disabled}
-                  aria-label={extraAction.label}
-                  onKeyDown={(e) => {
-                    if (extraAction.disabled) return;
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      extraAction.onClick();
-                    }
-                  }}
-                >
-                  <span className="file-sidebar-action-icon">
-                    {extraAction.icon}
-                  </span>
-                  {!collapsed && (
-                    <span className="file-sidebar-action-label sidebar-content-fade">
-                      {extraAction.label}
-                    </span>
-                  )}
-                </div>
-              </Tooltip>
-            )}
-
-            <Tooltip
-              label={t("fileSidebar.myFiles", "My Files")}
-              position="right"
-              withinPortal
-              disabled={!collapsed}
-            >
-              <div
-                className="file-sidebar-action-row"
-                data-testid="my-files-button"
-                onClick={() => {
-                  if (collapsed && onToggleCollapse) onToggleCollapse();
-                  navigate("/files");
-                }}
-                role="button"
-                tabIndex={0}
-                aria-label={t("fileSidebar.myFiles", "My Files")}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    navigate("/files");
-                  }
-                }}
-              >
-                <FolderOpenIcon className="file-sidebar-action-icon" />
-                {!collapsed && (
-                  <span className="file-sidebar-action-label sidebar-content-fade">
-                    {t("fileSidebar.myFiles", "My Files")}
-                  </span>
-                )}
-              </div>
-            </Tooltip>
-
-            {!shouldHideGoogleDrive && (
-              <Tooltip
-                label={
-                  !isGoogleDriveEnabled
-                    ? t(
-                      "fileSidebar.googleDriveDisabled",
-                      "Google Drive is not configured",
-                    )
-                    : t("fileSidebar.googleDrive", "Open from Google Drive")
-                }
-                position="right"
-                withinPortal
-                disabled={!collapsed}
-              >
-                <div
-                  className={`file-sidebar-cloud-row${!isGoogleDriveEnabled ? " disabled" : ""}`}
-                  onClick={handleGoogleDriveClick}
-                  role="button"
-                  tabIndex={isGoogleDriveEnabled ? 0 : -1}
-                  aria-disabled={!isGoogleDriveEnabled}
-                  aria-label={
-                    !isGoogleDriveEnabled
-                      ? t(
-                        "fileSidebar.googleDriveDisabled",
-                        "Google Drive is not configured",
-                      )
-                      : t("fileSidebar.googleDrive", "Open from Google Drive")
-                  }
-                >
-                  <div className="file-sidebar-cloud-icon-wrapper">
-                    <GoogleDriveIcon
-                      className="file-sidebar-cloud-icon-gray"
-                      style={{ color: "var(--text-secondary)" }}
-                    />
-                    {isGoogleDriveEnabled && (
-                      <GoogleDriveIcon
-                        colored
-                        className="file-sidebar-cloud-icon-color"
-                      />
-                    )}
-                  </div>
-                  {!collapsed && (
-                    <span className="file-sidebar-action-label sidebar-content-fade">
-                      {t("fileSidebar.googleDrive", "Google Drive")}
-                    </span>
-                  )}
-                </div>
-              </Tooltip>
-            )}
-
-            {/* Watched Folders entry */}
-            {WATCHED_FOLDERS_ENABLED && (
-              <div
-                className="file-sidebar-action-row"
-                data-testid="watchedFolders-button"
-                data-active={isWatchedFoldersActive}
-                onClick={openWatchedFolders}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && openWatchedFolders()}
-                aria-label={t("watchedFolders.sidebarTitle", "Watched Folders")}
-                style={
-                  isWatchedFoldersActive
-                    ? { backgroundColor: "var(--active-bg)" }
-                    : undefined
-                }
-              >
-                <FolderSpecialIcon className="file-sidebar-action-icon" />
-                {!collapsed && (
-                  <span className="file-sidebar-action-label sidebar-content-fade">
-                    {t("watchedFolders.sidebarTitle", "Watched Folders")}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Files section - always visible when expanded */}
-            {!collapsed && (
-              <div className="file-sidebar-files-section sidebar-content-fade">
-                <div className="file-sidebar-section-header">
-                  <span className="file-sidebar-section-label">
-                    {t("fileSidebar.files", "Files")}
-                  </span>
-                  <FileSidebarGroupControls stubs={filteredFileStubs} />
-                  <ActionIcon
-                    variant="quiet"
-                    className="file-sidebar-section-btn file-sidebar-section-btn-external"
-                    onClick={() => navigate("/files")}
-                    title={t(
-                      "fileSidebar.openFileManager",
-                      "Browse all files & folders",
-                    )}
-                    aria-label={t(
-                      "fileSidebar.openFileManager",
-                      "Browse all files & folders",
-                    )}
-                    data-testid="open-files-page"
-                  >
-                    <OpenInNewIcon sx={{ fontSize: "1rem" }} />
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="quiet"
-                    className="file-sidebar-section-btn file-sidebar-section-btn-add"
-                    onClick={() => nativeFileInputRef.current?.click()}
-                    title={t("fileSidebar.addFiles", "Add files")}
-                    aria-label={t("fileSidebar.addFiles", "Add files")}
-                  >
-                    <AddIcon sx={{ fontSize: "1rem" }} />
-                  </ActionIcon>
-                </div>
-
-                <BulkAddProgressRow />
-
-                {!stubsLoaded ? (
-                  <div className="file-sidebar-loading">
-                    <Loader size="sm" color="var(--text-muted)" />
-                  </div>
-                ) : filteredFileStubs.length > 0 ? (
-                  <div className="file-sidebar-file-list">
-                    {fileGroups ? (
-                      <>
-                        {fileGroups.map((group) => {
-                          const isOpen =
-                            groupOpen[group.id] ?? group.defaultExpanded;
-                          return (
-                            <div className="file-sidebar-group" key={group.id}>
-                              <Button
-                                variant="quiet"
-                                fullWidth
-                                justify="between"
-                                className="file-sidebar-group-header"
-                                onClick={() =>
-                                  setGroupOpenState(group.id, !isOpen)
-                                }
-                                aria-expanded={isOpen}
-                                leftSection={
-                                  <>
-                                    {isOpen ? (
-                                      <KeyboardArrowDownIcon
-                                        sx={{ fontSize: "1.1rem" }}
-                                      />
-                                    ) : (
-                                      <KeyboardArrowRightIcon
-                                        sx={{ fontSize: "1.1rem" }}
-                                      />
-                                    )}
-                                    {group.icon && (
-                                      <LocalIcon
-                                        icon={group.icon}
-                                        width="1.05rem"
-                                        className="file-sidebar-group-icon"
-                                        style={
-                                          group.color
-                                            ? { color: group.color }
-                                            : undefined
-                                        }
-                                      />
-                                    )}
-                                  </>
-                                }
-                                rightSection={
-                                  <span className="file-sidebar-group-count">
-                                    {group.stubs.length}
-                                  </span>
-                                }
-                              >
-                                <span className="file-sidebar-group-label">
-                                  {group.label}
-                                </span>
-                              </Button>
-                              <div className="file-sidebar-group-items">
-                                {isOpen && group.stubs.map(renderFileRow)}
-                              </div>
-                            </div>
-                          );
-                        })}
-                        <Button
-                          variant="quiet"
-                          fullWidth
-                          justify="between"
-                          className="file-sidebar-view-all"
-                          onClick={() => navigate("/files")}
-                          rightSection={
-                            <KeyboardArrowRightIcon sx={{ fontSize: "1rem" }} />
-                          }
-                        >
-                          {t(
-                            "fileSidebar.viewAll",
-                            "View all {{count}} files",
-                            {
-                              count: filteredFileStubs.length,
-                            },
-                          )}
-                        </Button>
-                      </>
-                    ) : (
-                      filteredFileStubs.map(renderFileRow)
-                    )}
-                  </div>
-                ) : (
-                  !searchActive && (
-                    <div className="file-sidebar-empty">
-                      <p className="file-sidebar-empty-text">
-                        {t("fileSidebar.noFiles", "No files yet")}
-                      </p>
-                      <p className="file-sidebar-empty-hint">
-                        {t("fileSidebar.dropHint", "Open files to get started")}
-                      </p>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </div>
+          </NavSurface>
         </div>
 
-        {/* Kebab "Save to cloud" upload modal (one file at a time). */}
         <BulkUploadToServerModal
           opened={Boolean(saveToServerTarget && saveToServerTarget.length > 0)}
           onClose={() => setSaveToServerTarget(null)}
@@ -1251,7 +1353,6 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
           onUploaded={refreshStubs}
         />
 
-        {/* Kebab "Version history" modal. */}
         <VersionHistoryModal
           opened={Boolean(versionHistoryTarget)}
           onClose={() => setVersionHistoryTarget(null)}
@@ -1259,7 +1360,13 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
           onChanged={refreshStubs}
         />
 
-        {/* Cloud-aware delete choice (only opened for cloud-uploaded files). */}
+        <RenameFileDialog
+          opened={Boolean(renameTarget)}
+          fileName={renameTarget?.name ?? ""}
+          onClose={() => setRenameTarget(null)}
+          onSubmit={handleConfirmRename}
+        />
+
         <DeleteFilesDialog
           opened={Boolean(deleteTarget)}
           files={deleteTarget ? [deleteTarget] : []}
@@ -1267,67 +1374,28 @@ const FileSidebar = forwardRef<HTMLDivElement, FileSidebarProps>(
           onConfirm={handleConfirmSidebarDelete}
         />
 
-        {/* Getting-started checklist, floating above the footer (SaaS only). */}
-        <SidebarChecklistSlot collapsed={collapsed} />
+        <ClearRecentsDialog
+          opened={clearTargets !== null}
+          clearCount={clearTargets?.length ?? 0}
+          openCount={openClearTargetIds.size}
+          onClose={() => setClearTargets(null)}
+          onConfirm={handleConfirmClearRecents}
+        />
 
-        {/* Bottom bar: user name + settings */}
-        <Tooltip
-          label={
-            onOpenSettings
-              ? `${displayName} - ${t("fileSidebar.openSettings", "Open settings")}`
-              : displayName
-          }
-          position="right"
-          withinPortal
-          disabled={!collapsed}
-        >
-          <div
-            className="file-sidebar-bottom-bar"
-            onClick={onOpenSettings}
-            role={onOpenSettings ? "button" : undefined}
-            tabIndex={onOpenSettings ? 0 : undefined}
-            onKeyDown={
-              onOpenSettings
-                ? (e) => e.key === "Enter" && onOpenSettings()
-                : undefined
-            }
-            data-testid={onOpenSettings ? "config-button" : undefined}
-            data-tour={onOpenSettings ? "config-button" : undefined}
-            aria-label={
-              onOpenSettings
-                ? t("fileSidebar.openSettings", "Open settings")
-                : displayName
-            }
-            style={onOpenSettings ? { cursor: "pointer" } : undefined}
-          >
-            <div
-              className={`file-sidebar-bottom-avatar${showProfilePicture ? " file-sidebar-bottom-avatar--picture" : ""
-                }`}
-              aria-label={displayName}
-            >
-              {showProfilePicture ? (
-                <img
-                  src={profilePictureUrl}
-                  alt=""
-                  className="file-sidebar-bottom-avatar-img"
-                  onError={() => setPictureFailed(true)}
-                />
-              ) : (
-                displayName.charAt(0).toUpperCase()
-              )}
-            </div>
-            {!collapsed && (
-              <span className="file-sidebar-bottom-name sidebar-content-fade">
-                {displayName}
-              </span>
-            )}
-            {onOpenSettings && !collapsed && (
-              <div className="file-sidebar-bottom-settings">
-                <SettingsIcon sx={{ fontSize: "1.1rem" }} />
-              </div>
-            )}
-          </div>
-        </Tooltip>
+        {/* Getting-started checklist, floating above the footer (SaaS only). */}
+        <SidebarChecklistSlot />
+
+        <NavFooter
+          className="file-sidebar-footer-box"
+          displayName={displayName}
+          profilePictureUrl={profilePictureUrl}
+          onOpenSettings={onOpenSettings}
+          showAccount={!accountHoisted}
+          credits={credits}
+          onOpenPlan={openPlan ?? undefined}
+        />
+
+        {currentWorkbench !== "myFiles" && <SidebarChat />}
       </div>
     );
   },

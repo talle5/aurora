@@ -1,10 +1,11 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   allowConsole,
   expectConsole,
   formatArgs,
   matches,
-} from "@app/testing/failOnConsole";
+} from "@editor/tests/failOnConsole";
 
 describe("failOnConsole", () => {
   describe("matches", () => {

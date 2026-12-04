@@ -2,14 +2,15 @@
  * High-performance thumbnail generation service using main thread processing
  */
 
-import { FileId } from "@app/types/file";
+import { FileId } from "@editor/types/file";
+import { getPdfAccess } from "@editor/services/pdfAccessService";
 import {
   openRawDocumentSafe,
   closeRawDocument,
-} from "@app/services/pdfiumService";
-import { renderPdfiumPageDataUrl } from "@app/utils/pdfiumPageRender";
+} from "@editor/services/pdfiumService";
+import { renderPdfiumPageDataUrl } from "@editor/utils/pdfiumPageRender";
 
-interface ThumbnailResult {
+export interface ThumbnailResult {
   pageNumber: number;
   thumbnail: string;
   success: boolean;
@@ -70,7 +71,10 @@ export class ThumbnailGenerationService {
       this.evictLeastRecentlyUsedPDF();
     }
 
-    const docPtr = await openRawDocumentSafe(pdfArrayBuffer);
+    const docPtr = await openRawDocumentSafe(
+      pdfArrayBuffer,
+      getPdfAccess(fileId)?.password,
+    );
 
     this.pdfDocumentCache.set(fileId, {
       docPtr,

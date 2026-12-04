@@ -1,8 +1,8 @@
-import { BaseParameters } from "@app/types/parameters";
+import { BaseParameters } from "@editor/types/parameters";
 import {
   useBaseParameters,
   type BaseParametersHook,
-} from "@app/hooks/tools/shared/useBaseParameters";
+} from "@editor/hooks/tools/shared/useBaseParameters";
 
 export interface AddPageNumbersParameters extends BaseParameters {
   customMargin: "small" | "medium" | "large" | "x-large";
@@ -30,12 +30,16 @@ export const defaultParameters: AddPageNumbersParameters = {
 export type AddPageNumbersParametersHook =
   BaseParametersHook<AddPageNumbersParameters>;
 
+export function validateAddPageNumbersParameters(
+  params: AddPageNumbersParameters,
+): boolean {
+  return params.fontSize > 0 && params.startingNumber > 0;
+}
+
 export const useAddPageNumbersParameters = (): AddPageNumbersParametersHook => {
   return useBaseParameters<AddPageNumbersParameters>({
     defaultParameters,
     endpointName: "add-page-numbers",
-    validateFn: (params): boolean => {
-      return params.fontSize > 0 && params.startingNumber > 0;
-    },
+    validateFn: validateAddPageNumbersParameters,
   });
 };

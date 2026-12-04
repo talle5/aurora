@@ -1,5 +1,5 @@
-import { initWasmModule, waitForGlobalFunction } from "./wasm-loader";
-import { encodeEnvelope, decodeEnvelope } from "./utils";
+import { initWasmModule, waitForGlobalFunction } from "@app/brain/wasm-loader";
+import { encodeEnvelope, decodeEnvelope } from "@app/brain/utils";
 
 export type PdfData = Uint8Array[];
 export type PdfWasmFunction = (files: PdfData, params?: Record<string, unknown>) => Promise<Uint8Array[]>;
@@ -34,22 +34,28 @@ export async function loadPdfCpu(): Promise<PdfEngine> {
   await initWasmModule("pdfcpu.wasm");
   await waitForGlobalFunction("pdfcpuGetManifest");
 
-  const manifest = (globalThis as any).pdfcpuGetManifest() as Record<string, number>;
+  const wasmGlobals = globalThis as unknown as Record<string, unknown>;
+  const getManifest = wasmGlobals.pdfcpuGetManifest as () => Record<string, number>;
+  const manifest = getManifest();
 
   const call = async (func: string, files: PdfData, params?: Record<string, unknown>) => {
     const envelope = encodeEnvelope({ files, params });
-    const res = await (globalThis as any)[func](envelope);
+    const fn = wasmGlobals[func] as (payload: Uint8Array) => Promise<Uint8Array>;
+    const res = await fn(envelope);
     return decodeEnvelope(res).files;
   };
 
-  engineInstance = {} as PdfEngine;
+  const methods: Record<string, PdfWasmFunction> = {};
 
   for (const funcName of Object.keys(manifest)) {
-    const apiName = funcName.replace(/^pdfcpu/, '');
+    const apiName = funcName.replace(/^pdfcpu/, "");
     const methodName = apiName.charAt(0).toLowerCase() + apiName.slice(1);
 
-    (engineInstance as any)[methodName] = async (files: PdfData, params?: Record<string, unknown>) => call(funcName, files, params);
+    methods[methodName] = async (files: PdfData, params?: Record<string, unknown>) =>
+      call(funcName, files, params);
   }
+
+  engineInstance = methods as PdfEngine;
 
   return engineInstance;
 }

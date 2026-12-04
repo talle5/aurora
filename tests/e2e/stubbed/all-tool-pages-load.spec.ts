@@ -1,4 +1,4 @@
-import { test, expect } from "@app/tests/helpers/stub-test-base";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
 
 /**
  * Smoke test: verify every tool page loads without crashing,
@@ -42,7 +42,6 @@ const TOOL_IDS = [
   "annotate",
   "scannerImageSplit",
   "editTableOfContents",
-  "scannerEffect",
   "autoRename",
   "pageLayout",
   "scalePages",
@@ -65,6 +64,7 @@ const TOOL_IDS = [
   "changeMetadata",
   "overlayPdfs",
   "getPdfInfo",
+  "checkAccessibility",
   "validateSignature",
   "timestampPdf",
   "replaceColor",
@@ -91,7 +91,7 @@ async function verifyToolPageLoads(
   urlPath: string,
 ) {
   // waitUntil: 'domcontentloaded' avoids hanging on third-party CDN resources
-  // (iconify, posthog, stripe) the stub doesn't mock — the default 'load'
+  // (posthog, stripe) the stub doesn't mock — the default 'load'
   // event waits for ALL subresources, which can time out on slow runners.
   await page.goto(urlPath, { waitUntil: "domcontentloaded" });
 

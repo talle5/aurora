@@ -1,19 +1,20 @@
 import { Group, Loader, Stack, Text } from "@mantine/core";
 import { useMemo, useRef, useEffect, useState } from "react";
-import type { PagePreview } from "@app/types/compare";
+import type { PagePreview } from "@editor/types/compare";
 import type {
   TokenBoundingBox,
   CompareDocumentPaneProps,
-} from "@app/types/compare";
+} from "@editor/types/compare";
 import {
   mergeConnectedRects,
   normalizeRotation,
   groupWordRects,
   computePageLayoutMetrics,
-} from "@app/components/tools/compare/compare";
-import CompareNavigationDropdown from "@app/components/tools/compare/CompareNavigationDropdown";
-import { useIsMobile } from "@app/hooks/useIsMobile";
-import { truncateCenter } from "@app/utils/textUtils";
+} from "@editor/components/tools/compare/compare";
+import CompareNavigationDropdown from "@editor/components/tools/compare/CompareNavigationDropdown";
+import { useIsMobile } from "@editor/hooks/useIsMobile";
+import { truncateCenter } from "@editor/utils/textUtils";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 const COMPARE_PANE_TITLE_MAX_LEN = 48;
 
@@ -116,6 +117,7 @@ const CompareDocumentPane = ({
             size="lg"
             style={{ minWidth: 0, flex: 1 }}
             title={title || undefined}
+            className={privateContentClassName}
           >
             {title ? truncateCenter(title, COMPARE_PANE_TITLE_MAX_LEN) : title}
           </Text>
@@ -348,7 +350,7 @@ const CompareDocumentPane = ({
                     }}
                   >
                     <div
-                      className={`compare-diff-page__inner compare-diff-page__inner--${pane}`}
+                      className={`compare-diff-page__inner compare-diff-page__inner--${pane} ${privateContentClassName}`}
                       style={{
                         transform: `scale(${innerScale}) translate3d(${-(clampedPanX / innerScale)}px, ${-(clampedPanY / innerScale)}px, 0)`,
                         transformOrigin: "top left",

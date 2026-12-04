@@ -8,13 +8,13 @@ import {
   Text,
   NumberInput,
 } from "@mantine/core";
-import { AddStampParameters } from "@app/components/tools/addStamp/useAddStampParameters";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import styles from "@app/components/tools/addStamp/StampPreview.module.css";
-import { Tooltip } from "@app/components/shared/Tooltip";
-import { Button } from "@app/ui/Button";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import { Z_INDEX_AUTOMATE_DROPDOWN } from "@app/styles/zIndex";
+import { AddStampParameters } from "@editor/components/tools/addStamp/useAddStampParameters";
+import { Icon } from "@editor/ui/Icon";
+import styles from "@editor/components/tools/addStamp/StampPreview.module.css";
+import { Tooltip } from "@editor/components/shared/Tooltip";
+import { Button } from "@editor/ui/Button";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Z_INDEX_AUTOMATE_DROPDOWN } from "@editor/styles/zIndex";
 
 interface StampPositionFormattingSettingsProps {
   parameters: AddStampParameters;
@@ -33,6 +33,13 @@ const StampPositionFormattingSettings = ({
   showPositionGrid = false,
 }: StampPositionFormattingSettingsProps) => {
   const { t } = useTranslation();
+
+  const sizeLabel =
+    parameters.stampType === "qr"
+      ? t("AddStampRequest.qrCodeSize", "QR Code Size")
+      : parameters.stampType !== "text"
+        ? t("AddStampRequest.imageSize", "Image Size")
+        : t("AddStampRequest.fontSize", "Font Size");
 
   return (
     <Stack gap="md" justify="space-between">
@@ -60,8 +67,8 @@ const StampPositionFormattingSettings = ({
                   onClick={() => {
                     onParameterChange("position", idx);
                     // Ensure we're using grid positioning, not custom overrides
-                    onParameterChange("overrideX", -1 as any);
-                    onParameterChange("overrideY", -1 as any);
+                    onParameterChange("overrideX", -1);
+                    onParameterChange("overrideY", -1);
                   }}
                   disabled={disabled}
                   style={{
@@ -90,11 +97,7 @@ const StampPositionFormattingSettings = ({
             className="flex-1"
             onClick={() => onParameterChange("_activePill", "rotation")}
           >
-            <LocalIcon
-              icon="rotate-right-rounded"
-              width="1.1rem"
-              height="1.1rem"
-            />
+            <Icon name="rotate-cw" size="1.1rem" />
           </ActionIcon>
         </Tooltip>
         <Tooltip
@@ -109,34 +112,19 @@ const StampPositionFormattingSettings = ({
             className="flex-1"
             onClick={() => onParameterChange("_activePill", "opacity")}
           >
-            <LocalIcon icon="opacity" width="1.1rem" height="1.1rem" />
+            <Icon name="droplet" size="1.1rem" />
           </ActionIcon>
         </Tooltip>
-        <Tooltip
-          content={
-            parameters.stampType === "image"
-              ? t("AddStampRequest.imageSize", "Image Size")
-              : t("AddStampRequest.fontSize", "Font Size")
-          }
-          position="top"
-        >
+        <Tooltip content={sizeLabel} position="top">
           <ActionIcon
-            aria-label={
-              parameters.stampType === "image"
-                ? t("AddStampRequest.imageSize", "Image Size")
-                : t("AddStampRequest.fontSize", "Font Size")
-            }
+            aria-label={sizeLabel}
             variant={
               parameters._activePill === "fontSize" ? "primary" : "secondary"
             }
             className="flex-1"
             onClick={() => onParameterChange("_activePill", "fontSize")}
           >
-            <LocalIcon
-              icon="zoom-in-map-rounded"
-              width="1.1rem"
-              height="1.1rem"
-            />
+            <Icon name="shrink" size="1.1rem" />
           </ActionIcon>
         </Tooltip>
       </div>
@@ -144,11 +132,7 @@ const StampPositionFormattingSettings = ({
       {/* Single slider bound to selected pill */}
       {parameters._activePill === "fontSize" && (
         <Stack gap="xs">
-          <Text className={styles.labelText}>
-            {parameters.stampType === "image"
-              ? t("AddStampRequest.imageSize", "Image Size")
-              : t("AddStampRequest.fontSize", "Font Size")}
-          </Text>
+          <Text className={styles.labelText}>{sizeLabel}</Text>
           <Group className={styles.sliderGroup} align="center">
             <NumberInput
               value={parameters.fontSize}
@@ -167,7 +151,7 @@ const StampPositionFormattingSettings = ({
             />
             <Slider
               value={parameters.fontSize}
-              onChange={(v) => onParameterChange("fontSize", v as number)}
+              onChange={(v) => onParameterChange("fontSize", v)}
               min={1}
               max={400}
               step={1}
@@ -198,7 +182,7 @@ const StampPositionFormattingSettings = ({
             />
             <Slider
               value={parameters.rotation}
-              onChange={(v) => onParameterChange("rotation", v as number)}
+              onChange={(v) => onParameterChange("rotation", v)}
               min={-180}
               max={180}
               step={1}
@@ -227,7 +211,7 @@ const StampPositionFormattingSettings = ({
             />
             <Slider
               value={parameters.opacity}
-              onChange={(v) => onParameterChange("opacity", v as number)}
+              onChange={(v) => onParameterChange("opacity", v)}
               min={0}
               max={100}
               step={1}
@@ -237,7 +221,7 @@ const StampPositionFormattingSettings = ({
         </Stack>
       )}
 
-      {parameters.stampType !== "image" && (
+      {parameters.stampType === "text" && (
         <ColorInput
           label={t("AddStampRequest.customColor", "Custom Text Color")}
           value={parameters.customColor}
@@ -257,7 +241,10 @@ const StampPositionFormattingSettings = ({
           label={t("AddStampRequest.margin", "Margin")}
           value={parameters.customMargin}
           onChange={(v) =>
-            onParameterChange("customMargin", (v as any) || "medium")
+            onParameterChange(
+              "customMargin",
+              (v as AddStampParameters["customMargin"]) || "medium",
+            )
           }
           data={[
             { value: "small", label: t("margin.small", "Small") },

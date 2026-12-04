@@ -1,11 +1,13 @@
 import { useTranslation } from "react-i18next";
 import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
-import { CustomProcessorResult, defineCustomTool } from "@app/tools/shared/toolOperationTypes";
-import { SignParameters } from "@app/hooks/tools/sign/useSignParameters";
+import { CustomProcessorResult, defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
+import { SignParameters } from "@editor/hooks/tools/sign/useSignParameters";
 
 // BYPASS: operação ainda não portada para o motor local (WASM).
 // Devolve o arquivo original sem alteração, só pra não quebrar o fluxo da UI.
+// ATENÇÃO: o arquivo original tinha um responseHandler/lógica customizada
+// (verificar histórico do git) que foi removida neste bypass.
 const customProcessor = async (
   _parameters: SignParameters,
   files: File[],
@@ -17,7 +19,7 @@ const customProcessor = async (
 export const signOperationConfig = defineCustomTool({
   customProcessor,
   operationType: "sign",
-  filePrefix: "signed_",
+  filePrefix: "sign_",
 });
 
 export const useSignOperation = () => {

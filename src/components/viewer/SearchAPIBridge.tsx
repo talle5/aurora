@@ -1,8 +1,8 @@
 import { useEffect, useState, useRef } from "react";
 import { useSearch } from "@embedpdf/plugin-search/react";
-import { useViewer } from "@app/contexts/ViewerContext";
-import { useActiveDocumentId } from "@app/components/viewer/useActiveDocumentId";
-import { useDocumentReady } from "@app/components/viewer/hooks/useDocumentReady";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { useActiveDocumentId } from "@editor/components/viewer/useActiveDocumentId";
+import { useDocumentReady } from "@editor/components/viewer/hooks/useDocumentReady";
 
 interface SearchResult {
   pageIndex: number;
@@ -59,7 +59,7 @@ function SearchAPIBridgeInner({ documentId }: { documentId: string }) {
     if (!search) return;
 
     subscriptionRef.current =
-      search.onSearchResultStateChange?.((state: any) => {
+      search.onSearchResultStateChange?.((state) => {
         if (!state) return;
 
         const newState = {
@@ -137,11 +137,13 @@ function SearchAPIBridgeInner({ documentId }: { documentId: string }) {
               currentSearch.startSearch();
               const results = await currentSearch.searchAllPages(query);
               return results;
-            } catch (error: any) {
+            } catch (error) {
               // Handle abort errors gracefully - these occur when searches overlap
+              const abortLike = error as { type?: unknown; message?: unknown };
               if (
-                error?.type === "abort" ||
-                error?.message?.includes("abort")
+                abortLike.type === "abort" ||
+                (typeof abortLike.message === "string" &&
+                  abortLike.message.includes("abort"))
               ) {
                 // Silently handle abort - this is expected when user types quickly
                 return null;

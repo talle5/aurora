@@ -1,9 +1,11 @@
 import { useEffect, useCallback, useRef } from "react";
-import { useViewScopedFiles } from "@app/hooks/tools/shared/useViewScopedFiles";
-import { BaseToolProps } from "@app/types/tool";
-import { ToolOperationHook } from "@app/hooks/tools/shared/useToolOperation";
-import { BaseParametersHook } from "@app/hooks/tools/shared/useBaseParameters";
-import { StirlingFile } from "@app/types/fileContext";
+import { useEndpointEnabled } from "@editor/hooks/useEndpointConfig";
+import { useViewScopedFiles } from "@editor/hooks/tools/shared/useViewScopedFiles";
+import { BaseToolProps } from "@editor/types/tool";
+import { ToolOperationHook } from "@editor/hooks/tools/shared/useToolOperation";
+import { BaseParametersHook } from "@editor/hooks/tools/shared/useBaseParameters";
+import { StirlingFile } from "@editor/types/fileContext";
+import { usePdfAccess } from "@editor/hooks/usePdfAccess";
 
 interface BaseToolReturn<
   TParams,
@@ -80,10 +82,15 @@ export function useBaseTool<
   const operation = useOperation();
 
   // Endpoint validation using parameters hook
-  const { enabled: endpointEnabled, loading: endpointLoading } = { enabled: true, loading: false };
+  const { enabled: endpointEnabled, loading: endpointLoading } =
+    useEndpointEnabled(params.getEndpointName());
 
+  usePdfAccess(undefined);
   // Standard computed state - defined early so it's available in useEffects
-  const hasFiles = effectiveFiles.length >= minFiles;
+  const selectedFiles =
+    operation.getEligibleFiles?.(params.parameters, effectiveFiles) ??
+    effectiveFiles;
+  const hasFiles = selectedFiles.length >= minFiles;
   const hasResults =
     operation.files.length > 0 || operation.downloadUrl !== null;
   const settingsCollapsed = !hasFiles || hasResults;
@@ -143,6 +150,7 @@ export function useBaseTool<
 
   // Standard handlers
   const handleExecute = useCallback(async () => {
+    if (!hasFiles) return;
     try {
       await operation.executeOperation(params.parameters, effectiveFiles);
       if (operation.files && onComplete) {
@@ -161,6 +169,7 @@ export function useBaseTool<
     operation,
     params.parameters,
     effectiveFiles,
+    hasFiles,
     onComplete,
     onError,
     toolName,
@@ -187,7 +196,7 @@ export function useBaseTool<
 
   return {
     // File management
-    selectedFiles: effectiveFiles,
+    selectedFiles,
 
     // Tool-specific hooks
     params,

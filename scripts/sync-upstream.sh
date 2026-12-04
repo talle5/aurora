@@ -117,7 +117,20 @@ fi
 
 rm -f "$CORE_DIR/tsconfig.json" "$CORE_DIR/env.test.ts"
 cp -a "$CORE_DIR/." src/
-rm -rf src/editor src/core
+rm -rf src/editor src/core \
+  src/docs \
+  src/components/docs \
+  src/services/oneDrivePickerService.test.ts \
+  scripts/stage-backend-jar.mjs \
+  scripts/stage-jpdfium-natives.mjs \
+  scripts/dev-update-test \
+  scripts/generate-tool-api-types.mts \
+  scripts/report-flaky-tests.mts \
+  scripts/setup-env.mts \
+  scripts/update-minor.js \
+  scripts/generate-licenses.js \
+  .oxfmtrc.json \
+  stylelint.config.mjs
 
 echo "==> 5. Copiando overlay exclusivo do Aurora..."
 # Motor Go WASM + ponte JS <-> WASM
@@ -141,10 +154,16 @@ cp -a "$AURORA_ROOT/.gitignore" "$OUTPUT_DIR/"
 cp -a "$AURORA_ROOT/vite-env.d.ts" "$OUTPUT_DIR/"
 cp -a "$AURORA_ROOT/vite.config.ts" "$OUTPUT_DIR/"
 cp -a "$AURORA_ROOT/vitest.config.ts" "$OUTPUT_DIR/"
+cp -a "$AURORA_ROOT/oxlint.config.ts" "$OUTPUT_DIR/"
 cp -a "$AURORA_ROOT/tsconfig.json" "$OUTPUT_DIR/"
 cp -a "$AURORA_ROOT/scripts/fetch-wasm.mjs" "$OUTPUT_DIR/scripts/"
 cp -a "$AURORA_ROOT/scripts/bypass-tool.ts" "$OUTPUT_DIR/scripts/"
+cp -a "$AURORA_ROOT/src/global.d.ts" "$OUTPUT_DIR/src/"
+cp -a "$AURORA_ROOT/src/routes/docsRoute.ts" "$OUTPUT_DIR/src/routes/"
+cp -a "$AURORA_ROOT/src/components/layout/AppRoot.tsx" "$OUTPUT_DIR/src/components/layout/"
 cp -a "$AURORA_ROOT/src/services/analytics.ts" "$OUTPUT_DIR/src/services/"
+cp -a "$AURORA_ROOT/src/services/oneDrivePickerService.ts" "$OUTPUT_DIR/src/services/"
+cp -a "$AURORA_ROOT/src/services/googleDrivePickerService.ts" "$OUTPUT_DIR/src/services/"
 cat > "$OUTPUT_DIR/src/hooks/usePosthogTracking.ts" <<'EOF'
 export function usePosthogTracking(): void {
   // No-op: client-only Aurora build without PostHog
@@ -208,19 +227,21 @@ delete pkg.msw;
 pkg.engines = { node: ">=22.0.0" };
 
 const dropDeps = [
-  "@posthog/react", "posthog-js", "@stripe/react-stripe-js", "@stripe/stripe-js",
+  "@azure/msal-browser", "@posthog/react", "posthog-js", "@stripe/react-stripe-js", "@stripe/stripe-js",
   "@supabase/supabase-js", "@tauri-apps/api", "@tauri-apps/plugin-dialog",
   "@tauri-apps/plugin-fs", "@tauri-apps/plugin-http", "@tauri-apps/plugin-notification",
-  "@tauri-apps/plugin-shell", "@userback/widget", "d3", "peerjs", "react-easy-crop",
+  "@tauri-apps/plugin-shell", "@userback/widget", "d3", "license-report", "peerjs", "react-easy-crop",
   "recharts", "web-vitals"
 ];
 const dropDevDeps = [
-  "@storybook/addon-a11y", "@storybook/addon-docs", "@storybook/addon-themes",
-  "@storybook/react-vite", "storybook", "@tauri-apps/cli", "@testing-library/user-event",
-  "@types/d3", "@typescript-eslint/eslint-plugin", "@typescript-eslint/parser",
-  "@typescript/native", "dotenv", "dpdm", "json-schema-to-typescript", "license-checker",
-  "msw", "msw-storybook-addon", "postcss-cli", "postcss-preset-mantine",
-  "postcss-simple-vars", "puppeteer", "vite-plugin-compression2", "vite-tsconfig-paths"
+  "@mswjs/interceptors", "@storybook/addon-a11y", "@storybook/addon-docs", "@storybook/addon-themes",
+  "@storybook/addon-vitest", "@storybook/react-vite", "storybook", "@tauri-apps/cli",
+  "@testing-library/user-event", "@types/d3", "@types/gapi", "@types/gapi.client.drive-v3",
+  "@types/google.accounts", "@types/google.picker", "@typescript-eslint/eslint-plugin",
+  "@typescript-eslint/parser", "@typescript/native", "@vitest/browser", "dotenv", "dpdm",
+  "json-schema-to-typescript", "license-checker", "msw", "msw-storybook-addon", "oxfmt",
+  "postcss-cli", "postcss-preset-mantine", "postcss-simple-vars", "puppeteer", "stylelint",
+  "vite-plugin-compression2", "vite-tsconfig-paths"
 ];
 
 for (const d of dropDeps) delete pkg.dependencies?.[d];
@@ -231,6 +252,7 @@ pkg.scripts = {
   build: "node scripts/fetch-wasm.mjs && vite build",
   preview: "vite preview",
   typecheck: "tsc --noEmit",
+  lint: "oxlint",
   test: "vitest run",
   "wasm:build": "cd pdfcpu-wasm && GOOS=js GOARCH=wasm go build -trimpath -ldflags=\"-s -w\" -o pdfcpu.wasm ./cmd/wasm",
   "wasm:fetch": "node scripts/fetch-wasm.mjs"

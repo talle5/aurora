@@ -1,26 +1,24 @@
 # Aurora
 
-Editor e suíte de ferramentas PDF **100% client-side**, construído sobre a base de interface do [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) com processamento de documentos executado localmente no navegador via **WebAssembly (Go + `pdfcpu`)**, além de engines nativas em JavaScript/TypeScript.
+Editor e suíte de ferramentas PDF **100% client-side**, construído sobre a interface do [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) (baseada na versão **`v3.5.0`**). O processamento dos documentos roda localmente no navegador via **WebAssembly (Go + `pdfcpu`)**.
 
 ---
 
 ## Visão Geral
 
-O **Aurora** elimina a dependência de um backend Java/Spring tradicional para operações de PDF, movendo o processamento para o cliente através de um módulo Go compilado para WebAssembly (`pdfcpu.wasm`) e integrado ao frontend React por uma camada de comunicação binária em [`src/brain/`](src/brain/).
+O **Aurora** elimina a dependência do backend Java/Spring do Stirling-PDF, movendo o processamento para o cliente através de um módulo Go compilado para WebAssembly (`pdfcpu.wasm`), integrado ao frontend React por uma camada de comunicação binária em [`src/brain/`](src/brain/).
 
 ### Principais características
 
-- **Processamento local via WebAssembly**: manipulação de PDFs diretamente no navegador usando `pdfcpu` compilado em Go WASM, sem envio de arquivos para servidores externos.
-- **Protocolo binário JS ↔ Go WASM**: comunicação via envelope binário (`MAGIC: PCPU` em [`src/brain/utils.ts`](src/brain/utils.ts)) para tráfego eficiente de buffers `Uint8Array[]` e parâmetros JSON.
-- **Visualização e edição avançada**: integração com `@embedpdf/*`, `pdfjs-dist` e `@cantoo/pdf-lib` para renderização, anotações, redação, miniaturas, busca e assinatura.
-- **Arquitetura modular por aliases**: código-base em `src/` utilizando o path alias `@app/*` conforme documentado em [`docs/DeveloperGuide.md`](docs/DeveloperGuide.md).
-- **Suporte a Desktop (Tauri 2)**: empacotamento opcional via Tauri em `src-tauri/`.
+- **Processamento local via WebAssembly**: manipulação de PDFs diretamente no navegador com `pdfcpu` compilado em Go WASM — nenhum arquivo é enviado para servidores.
+- **Interface do upstream `v3.5.0`**: viewer com régua, SuperSearch, editor de texto (`pdfTextEditor`), assinatura, anotações, redação e miniaturas, via `@embedpdf/*`, `pdfjs-dist` e `@cantoo/pdf-lib`.
+- **Sem nuvem nem telemetria**: OneDrive, Google Drive, PostHog e documentação da API REST foram removidos/stubbados.
 
 ---
 
 ## Ferramentas Disponíveis via WASM (`pdfcpu`)
 
-As operações abaixo são expostas dinamicamente pelo manifesto do módulo Go (`pdfcpuGetManifest`) em [`src/brain/wasm.ts`](src/brain/wasm.ts) e consumidas pelos hooks em `src/hooks/tools/`:
+As operações são expostas dinamicamente pelo manifesto do módulo Go (`pdfcpuGetManifest`) em [`src/brain/wasm.ts`](src/brain/wasm.ts) e consumidas pelos hooks em `src/hooks/tools/`:
 
 | Operação | Método no Engine | Hook de Operação |
 | --- | --- | --- |
@@ -29,6 +27,7 @@ As operações abaixo são expostas dinamicamente pelo manifesto do módulo Go (
 | Comprimir / Otimizar | `optimize` | `useCompressOperation` |
 | Recortar páginas | `crop` | `useCropOperation` |
 | Ajustar escala de página | `zoom` | `useAdjustPageScaleOperation` |
+| Página única grande | `singlePage` | `useSingleLargePageOperation` |
 | Imposição de livreto | `booklet` | `useBookletImpositionOperation` |
 | Adicionar marca d'água | `addWaterMark` | `useAddWatermarkOperation` |
 | Proteger com senha | `encrypt` | `useAddPasswordOperation` |
@@ -40,158 +39,160 @@ As operações abaixo são expostas dinamicamente pelo manifesto do módulo Go (
 | Validar assinaturas | `validateSignatures` | `useValidateSignatureOperation` |
 | Remover assinatura de certificado | `removeSignatures` | `useRemoveCertificateSignOperation` |
 
----
-
-## Stack Tecnológica
-
-- **Frontend**: React 19, TypeScript, Vite 7, React Router 7
-- **UI & Estilo**: Mantine 8, Tailwind CSS 4, Material UI, Iconify
-- **PDF & WASM**: Go WebAssembly (`pdfcpu-wasm`), `@embedpdf/*`, `@cantoo/pdf-lib`, `pdfjs-dist`
-- **Internacionalização**: `i18next` / `react-i18next` (com backend TOML)
-- **Desktop**: Tauri 2 (`src-tauri/`)
-- **Qualidade & Testes**: Vitest, Testing Library, Playwright, Storybook, ESLint, Prettier
+> Ferramentas do upstream ainda não portadas para WASM usam um *bypass* gerado por [`scripts/bypass-tool.ts`](scripts/bypass-tool.ts), que devolve o arquivo sem alteração em vez de chamar `/api/v1/*`.
 
 ---
 
-## Estrutura do Repositório
+## Progresso das Operações (TODO)
 
-```text
-aurora/
-├── docs/                       # Guias de arquitetura e documentação (DeveloperGuide.md)
-├── pdfcpu-wasm/                # Módulo Go/WASM do pdfcpu (fonte + pdfcpu.wasm + wasm_exec.js)
-├── public/                     # Assets estáticos, locales, samples e vendor
-├── scripts/                    # Scripts auxiliares (ícones, licenças, OG, lint de tema)
-├── src/
-│   ├── assets/                 # Ícones gerados, licenças e assets de marca/login
-│   ├── brain/                  # Ponte JS <-> Go WASM (loader, envelope binário, engine)
-│   ├── components/             # Componentes de UI, visualizador, chat e ferramentas
-│   ├── constants/              # Constantes da aplicação
-│   ├── contexts/               # Contextos React (arquivos, viewer, ferramentas, etc.)
-│   ├── data/                   # Registro e taxonomia das ferramentas
-│   ├── hooks/                  # Hooks das ferramentas e operações PDF
-│   ├── i18n/                   # Auditoria e testes de internacionalização
-│   ├── pages/                  # Páginas da aplicação
-│   ├── platform/               # Abstrações de plataforma
-│   ├── services/               # Serviços (IndexedDB, PDFium, etc.)
-│   ├── styles/                 # Estilos globais
-│   ├── testing/                # Setup e utilitários de testes unitários
-│   ├── theme/                  # Primitives e tokens de tema
-│   ├── tools/                  # Definições e lógica das ferramentas
-│   ├── types/                  # Tipos TypeScript
-│   ├── ui/                     # Design system compartilhado
-│   ├── utils/                  # Utilitários
-│   ├── workers/                # Web Workers
-│   ├── App.tsx
-│   └── index.tsx
-├── src-tauri/                  # Configuração e código Rust do wrapper Tauri 2
-├── tests/
-│   └── e2e/                    # Testes E2E (Playwright) e fixtures
-├── eslint.config.mjs           # Configuração do ESLint
-├── package.json                # Dependências e scripts na raiz
-├── playwright.config.ts        # Configuração de testes E2E
-├── tsconfig.json               # Configuração única do TypeScript (@app/* -> ./src/*)
-├── vite.config.ts              # Configuração do Vite (build, cópia do WASM, compressão, OG)
-└── vitest.config.ts            # Configuração de testes unitários
-```
+Acompanhamento do porte das **51 operações** do upstream para execução 100% local (**20/51 concluídas**):
 
+- [x] **Unir PDFs** — `merge` (`useMergeOperation`)
+- [x] **Girar páginas** — `rotate` (`useRotateOperation`)
+- [x] **Comprimir / Otimizar** — `optimize` (`useCompressOperation`)
+- [x] **Recortar páginas** — `crop` (`useCropOperation`)
+- [x] **Ajustar escala / tamanho de página** — `zoom` (`useAdjustPageScaleOperation`)
+- [x] **Página única grande** — `singlePage` (`useSingleLargePageOperation`)
+- [x] **Imposição de livreto** — `booklet` (`useBookletImpositionOperation`)
+- [x] **Adicionar marca d'água** — `addWaterMark` (`useAddWatermarkOperation`)
+- [x] **Proteger com senha** — `encrypt` (`useAddPasswordOperation`)
+- [x] **Remover senha** — `removePassword` (`useRemovePasswordOperation`)
+- [x] **Desbloquear formulários** — `unlockForm` (`useUnlockPdfFormsOperation`)
+- [x] **Remover páginas** — `removePages` (`useRemovePagesOperation`)
+- [x] **Extrair imagens** — `extractImages` (`useExtractImagesOperation`)
+- [x] **Informações do PDF** — `getInfo` (`useGetPdfInfoOperation`)
+- [x] **Validar assinaturas** — `validateSignatures` (`useValidateSignatureOperation`)
+- [x] **Remover assinatura de certificado** — `removeSignatures` (`useRemoveCertificateSignOperation`)
+- [x] **Ajustar cores / contraste** (`useAdjustContrastOperation` — Canvas + PDFium WASM)
+- [x] **Remover anotações** (`useRemoveAnnotationsOperation` — PDFium WASM)
+- [x] **Comparar PDFs** (`useCompareOperation` — Web Workers + `pdfjs-dist`)
+- [x] **Automatizar fluxos (Automate)** (`useAutomateOperation` — orquestração local das ferramentas)
+- [ ] **Gerenciar anexos** (`useAddAttachmentsOperation`)
+- [ ] **Renomear PDF automaticamente** (`useAutoRenameOperation`)
+- [ ] **Assinar com certificado digital** (`useCertSignOperation`)
+- [ ] **Alterar metadados** (`useChangeMetadataOperation`)
+- [ ] **Alterar permissões** (`useChangePermissionsOperation`)
+- [ ] **Criar portfólio PDF** (`useCreatePortfolioOperation`)
+- [ ] **Editar sumário / marcadores** (`useEditTableOfContentsOperation`)
+- [ ] **Achatar PDF / formulários** (`useFlattenOperation`)
+- [ ] **Sobrepor PDFs** (`useOverlayPdfsOperation`)
+- [ ] **Layout multipágina** (`usePageLayoutOperation`)
+- [ ] **Redação automática** (`useRedactOperation`)
+- [ ] **Remover páginas em branco** (`useRemoveBlanksOperation`)
+- [ ] **Remover imagens** (`useRemoveImageOperation`)
+- [ ] **Reorganizar páginas** (`useReorganizePagesOperation`)
+- [ ] **Reparar PDF** (`useRepairOperation`)
+- [ ] **Substituir / inverter cores** (`useReplaceColorOperation`)
+- [ ] **Sanitizar PDF** (`useSanitizeOperation`)
+- [ ] **Detectar e dividir fotos escaneadas** (`useScannerImageSplitOperation`)
+- [ ] **Assinar PDF (hook de operação / automação)** (`useSignOperation` — *a assinatura interativa no viewer já funciona client-side*)
+- [ ] **Dividir PDF** (`useSplitOperation`)
+- [ ] **Carimbo de tempo RFC 3161** (`useTimestampPdfOperation`)
+- [ ] **Adicionar números de página** (`useAddPageNumbersOperation`)
+- [ ] **Adicionar carimbo** (`useAddStampOperation`)
+- [ ] **Detecção automática de formulários (IA)** (`useAutoFormDetectionOperation`)
+- [ ] **Rotação automática** (`useAutoRotateOperation` — *análise usa API; rotação usa PDFium*)
+- [ ] **Verificar acessibilidade (PDF/UA)** (`useCheckAccessibilityOperation`)
+- [ ] **Classificar documento (pipeline)** (`useClassifyOperation`)
+- [ ] **Converter de/para PDF** (`useConvertOperation`)
+- [ ] **Extrair páginas** (`useExtractPagesOperation`)
+- [ ] **OCR (Reconhecimento de texto)** (`useOCROperation`)
+- [ ] **Exibir JavaScript embutido** (`useShowJSOperation`)
+
+---
+
+## Stack
+
+- **Frontend**: React 19, TypeScript, Vite 7, React Router 7, TanStack Query/Table/Virtual
+- **UI & Estilo**: Mantine 8, Tailwind CSS 4, `lucide-static` (via `vite-plugin-svgr`)
+- **PDF & WASM**: Go WebAssembly (`pdfcpu-wasm`), `@embedpdf/*` (PDFium), `@cantoo/pdf-lib`, `pdfjs-dist`
+- **Internacionalização**: `i18next` / `react-i18next` (traduções em TOML)
+- **Qualidade & Testes**: Oxlint (type-aware), Vitest, Testing Library, Playwright
 ---
 
 ## Primeiros Passos
 
 ### Pré-requisitos
 
-- **Node.js** (compatível com Vite 7 / TypeScript) e **npm**
-- **Git**
-- **Go** *(opcional, apenas para recompilar o módulo `pdfcpu-wasm`)*
-- **Rust / Cargo** *(opcional, apenas para builds desktop com Tauri)*
+- **Node.js ≥ 22** e **npm**
+- **Go** *(opcional, apenas para recompilar o `pdfcpu-wasm`)*
 
-### Instalação
-
-1. Clone o repositório:
-
-   ```bash
-   git clone https://github.com/talle5/aurora.git
-   cd aurora
-   ```
-
-2. Instale as dependências Node na raiz do repositório:
-
-   ```bash
-   npm install
-   ```
-
-### Executando em Desenvolvimento
-
-Para subir o servidor de desenvolvimento Vite (os arquivos de `pdfcpu-wasm/` são servidos automaticamente em `/wasm/` pelo `vite-plugin-static-copy`):
+### Instalação e desenvolvimento
 
 ```bash
-npm run dev
+git clone https://github.com/talle5/aurora.git
+cd aurora
+npm install
+npm run wasm:fetch   # baixa pdfcpu.wasm + wasm_exec.js da Release wasm-latest
+npm run dev          # http://localhost:5173
 ```
 
-Para recompilar o binário Go WebAssembly (`pdfcpu-wasm/pdfcpu.wasm`):
+Para recompilar o WASM localmente (requer Go):
 
 ```bash
 npm run wasm:build
 ```
 
-### Release do WebAssembly e uso como CDN
+### Build de produção
 
-O workflow [`.github/workflows/release-wasm.yml`](.github/workflows/release-wasm.yml) compila o módulo Go WASM e publica `pdfcpu.wasm`, `pdfcpu.wasm.gz`, `pdfcpu.wasm.br`, `wasm_exec.js`, `manifest.json` e `SHA256SUMS.txt` nas **GitHub Releases**:
+```bash
+npm run build        # fetch-wasm + vite build
+npm run preview
+```
 
-- **Release versionada (recomendado para cache imutável)**: `git tag wasm-v1.0.0 && git push origin wasm-v1.0.0`
-- **Release contínua (`wasm-latest`)**: automática em pushes para `main` que alteram `pdfcpu-wasm/**` (ou manualmente via **Actions → Build & Release WebAssembly → Run workflow**).
+O build gera `dist/` com `wasm/pdfcpu.wasm`, `wasm/wasm_exec.js` e `pdfium/pdfium.wasm`.
 
-Para apontar o frontend para uma CDN externa no build/dev, defina:
+---
+
+## Deploy na Vercel
+
+Experimente sem intalar nada.
+
+---
+
+## Release do WebAssembly
+
+O workflow [`.github/workflows/release-wasm.yml`](.github/workflows/release-wasm.yml) compila o módulo Go e publica `pdfcpu.wasm`, `pdfcpu.wasm.gz`, `pdfcpu.wasm.br`, `wasm_exec.js`, `manifest.json` e `SHA256SUMS.txt` nas **GitHub Releases**:
+
+- **Versionada**: `git tag wasm-v1.0.0 && git push origin wasm-v1.0.0`
+- **Contínua (`wasm-latest`)**: automática em pushes para `main` que alteram `pdfcpu-wasm/**` (ou via **Actions → Run workflow**).
+
+Para servir o WASM de uma CDN externa:
 
 ```bash
 VITE_WASM_BASE_URL=https://sua-cdn.exemplo.com/wasm/wasm-v1.0.0
 ```
 
-> **Atenção sobre CORS**: os downloads diretos de GitHub Releases (`objects.githubusercontent.com`) não enviam o cabeçalho `Access-Control-Allow-Origin: *` exigido pelo `fetch()` dos navegadores. Para usar os assets da Release diretamente no browser como CDN, coloque um proxy/worker com CORS na frente (por exemplo, um Cloudflare Worker fazendo proxy de `/releases/download/...`) ou espelhe os artefatos em GitHub Pages / Cloudflare R2.
-
-### Build de Produção
-
-```bash
-npm run build
-npm run preview
-```
+> **CORS**: downloads diretos de GitHub Releases não enviam `Access-Control-Allow-Origin`. Para usá-los direto no navegador, coloque um proxy com CORS na frente (ex.: Cloudflare Worker) ou espelhe em GitHub Pages / R2.
 
 ---
 
-## Testes, Lint e Qualidade
+## Sincronizando com o Upstream
 
-Execute diretamente da raiz do repositório:
+O script [`scripts/sync-upstream.sh`](scripts/sync-upstream.sh) baixa uma tag do Stirling-PDF, remove as camadas proprietárias/SaaS/desktop, achata `frontend/src/editor/core/` → `src/` e reaplica o overlay do Aurora (WASM, hooks, stubs, configs):
 
 ```bash
-# Typecheck
-npm run typecheck
-
-# Testes unitários (Vitest)
-npm test
-
-# Testes E2E (Playwright - suite stubbed)
-npm run test:e2e
-
-# Lint e tema
-npm run lint
-npm run lint:theme
-npm run format:check
+bash scripts/sync-upstream.sh /tmp/aurora-novo v3.5.0
 ```
+
+Recomenda-se aplicar o resultado em uma branch separada e validar com `npm run lint` e `VERCEL=1 npm run build` antes do merge.
 
 ---
 
-## Build Desktop (Tauri)
+## Testes e Qualidade
 
 ```bash
-npm run tauri:dev
-npm run tauri:build
+npm run typecheck    # tsc --noEmit
+npm run lint         # oxlint (type-aware)
+npm test             # vitest
+npx playwright test  # E2E
 ```
 
 ---
 
 ## Documentação Adicional
 
-- [`docs/DeveloperGuide.md`](docs/DeveloperGuide.md) — Convenções de arquitetura do frontend, alias `@app` e criação de módulos.
+- [`docs/DeveloperGuide.md`](docs/DeveloperGuide.md) — convenções de arquitetura do frontend e aliases.
 
 ---
 

@@ -1,9 +1,9 @@
 import React from "react";
 import { Group, Paper, Stack, Text } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import { requestStartTour } from "@app/constants/events";
+import { Icon } from "@editor/ui/Icon";
+import { requestStartTour } from "@editor/constants/events";
 
 interface HelpSectionProps {
   isAdmin: boolean;
@@ -22,7 +22,7 @@ const HelpSection: React.FC<HelpSectionProps> = ({
   };
 
   return (
-    <Stack gap="lg">
+    <Stack gap="lg" data-tour="settings-tours">
       <Paper withBorder p="md" radius="md">
         <Stack gap="md">
           <Group justify="space-between" align="center">
@@ -40,13 +40,7 @@ const HelpSection: React.FC<HelpSectionProps> = ({
             <Button
               variant="secondary"
               size="sm"
-              leftSection={
-                <LocalIcon
-                  icon="build-outline-rounded"
-                  width="1rem"
-                  height="1rem"
-                />
-              }
+              leftSection={<Icon name="wrench" size="1rem" />}
               onClick={() => startTour("tools")}
             >
               {t("settings.help.toolsTour.start", "Start")}
@@ -69,9 +63,7 @@ const HelpSection: React.FC<HelpSectionProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                leftSection={
-                  <LocalIcon icon="person-rounded" width="1rem" height="1rem" />
-                }
+                leftSection={<Icon name="user" size="1rem" />}
                 onClick={() => startTour("admin")}
               >
                 {t("settings.help.adminTour.start", "Start")}

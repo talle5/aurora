@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { StirlingFile } from "@app/types/fileContext";
+import { pdfWorkerManager } from "@editor/services/pdfWorkerManager";
+import { StirlingFile } from "@editor/types/fileContext";
 
 export interface PdfSignatureDetectionResult {
   hasDigitalSignatures: boolean;
@@ -36,14 +36,16 @@ export const usePdfSignatureDetection = (
                 intent: "display",
               });
 
-              annotations.forEach((annotation: any) => {
-                if (
-                  annotation.subtype === "Widget" &&
-                  annotation.fieldType === "Sig"
-                ) {
-                  foundSignature = true;
-                }
-              });
+              annotations.forEach(
+                (annotation: { subtype?: string; fieldType?: string }) => {
+                  if (
+                    annotation.subtype === "Widget" &&
+                    annotation.fieldType === "Sig"
+                  ) {
+                    foundSignature = true;
+                  }
+                },
+              );
 
               if (foundSignature) break;
             }

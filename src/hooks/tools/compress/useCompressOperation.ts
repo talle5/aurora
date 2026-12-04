@@ -7,11 +7,11 @@ import {
   CompressParameters,
   defaultParameters,
 } from "@app/hooks/tools/compress/useCompressParameters";
-import { CustomProcessorResult, defineCustomTool } from "@app/tools/shared/toolOperationTypes";
+import { CustomProcessorResult, defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import { invoke } from "@app/brain/pdf-cpu";
 
 const customProcessor = async (
-  parameters: CompressParameters,
+  _parameters: CompressParameters,
   files: File[],
 ): Promise<CustomProcessorResult> => {
   const file = new File([await invoke("optimize",files) as BlobPart], "merged_output.pdf", {

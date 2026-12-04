@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mockAppApis, seedCookieConsent } from "@app/tests/helpers/api-stubs";
+import {
+  mockAppApis,
+  seedCookieConsent,
+} from "@editor/tests/helpers/api-stubs";
 
 /**
  * The InitialOnboardingModal opens to the FirstLoginSlide when the
@@ -60,7 +63,7 @@ async function setUpFirstLoginPage(page: Page) {
 test.describe("First-login forced password change modal", () => {
   test("modal renders with FirstLoginSlide content", async ({ page }) => {
     await setUpFirstLoginPage(page);
-    await page.goto("/");
+    await page.goto("/editor");
 
     await expect(
       page.getByText(/must change your password|set your password/i).first(),
@@ -74,7 +77,7 @@ test.describe("First-login forced password change modal", () => {
     page,
   }) => {
     await setUpFirstLoginPage(page);
-    await page.goto("/");
+    await page.goto("/editor");
     await expect(
       page.getByText(/must change your password|set your password/i).first(),
     ).toBeVisible({ timeout: 15_000 });
@@ -100,7 +103,7 @@ test.describe("First-login forced password change modal", () => {
       },
     );
 
-    await page.goto("/");
+    await page.goto("/editor");
     await expect(
       page.getByText(/must change your password|set your password/i).first(),
     ).toBeVisible({ timeout: 15_000 });

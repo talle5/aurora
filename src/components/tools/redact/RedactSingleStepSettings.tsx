@@ -1,8 +1,9 @@
 import { Stack, Divider } from "@mantine/core";
-import { RedactParameters } from "@app/hooks/tools/redact/useRedactParameters";
-import RedactModeSelector from "@app/components/tools/redact/RedactModeSelector";
-import WordsToRedactInput from "@app/components/tools/redact/WordsToRedactInput";
-import RedactAdvancedSettings from "@app/components/tools/redact/RedactAdvancedSettings";
+import { useTranslation } from "react-i18next";
+import { RedactParameters } from "@editor/hooks/tools/redact/useRedactParameters";
+import RedactModeSelector from "@editor/components/tools/redact/RedactModeSelector";
+import WordsToRedactInput from "@editor/components/tools/redact/WordsToRedactInput";
+import RedactAdvancedSettings from "@editor/components/tools/redact/RedactAdvancedSettings";
 
 interface RedactSingleStepSettingsProps {
   parameters: RedactParameters;
@@ -18,6 +19,7 @@ const RedactSingleStepSettings = ({
   onParameterChange,
   disabled = false,
 }: RedactSingleStepSettingsProps) => {
+  const { t } = useTranslation();
   return (
     <Stack gap="md">
       {/* Mode Selection */}
@@ -56,10 +58,16 @@ const RedactSingleStepSettings = ({
           <Divider />
           <Stack gap="md">
             <div
-              style={{ padding: "20px", textAlign: "center", color: "#666" }}
+              style={{
+                padding: "20px",
+                textAlign: "center",
+                color: "var(--c-text-muted)",
+              }}
             >
-              Manual redaction interface will be available here when
-              implemented.
+              {t(
+                "redact.manual.notImplemented",
+                "Manual redaction interface will be available here when implemented.",
+              )}
             </div>
           </Stack>
         </>

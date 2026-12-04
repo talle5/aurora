@@ -1,40 +1,67 @@
 import { useCallback, useRef, useEffect, useContext } from "react";
+import apiClient from "@editor/services/apiClient";
+import {
+  assertFilesNotBlocked,
+  policySourceIds,
+} from "@editor/services/policyFileGuard";
 import { useTranslation } from "react-i18next";
-import { useFileContext } from "@app/contexts/FileContext";
-import { useNavigationActions } from "@app/contexts/NavigationContext";
-import { ViewerContext } from "@app/contexts/ViewerContext";
-import { useToolState } from "@app/hooks/tools/shared/useToolState";
+import { useFileContext } from "@editor/contexts/FileContext";
+import { useNavigationActions } from "@editor/contexts/NavigationContext";
+import { ViewerContext } from "@editor/contexts/ViewerContext";
+import { toolAcceptsFile } from "@editor/utils/toolIOCompat";
+import { getPdfAccess } from "@editor/services/pdfAccessService";
+import {
+  prepareUnlockedFile,
+  protectUnlockedResults,
+  preflightPdfOperation,
+  signedPdfEditRefused,
+} from "@editor/services/pdfSessionUnlock";
+import { useToolState } from "@editor/hooks/tools/shared/useToolState";
 import {
   useToolApiCalls,
   type ApiCallsConfig,
-} from "@app/hooks/tools/shared/useToolApiCalls";
-import { useToolResources } from "@app/hooks/tools/shared/useToolResources";
+} from "@editor/hooks/tools/shared/useToolApiCalls";
+import { useToolResources } from "@editor/hooks/tools/shared/useToolResources";
 import {
   extractErrorMessage,
   handle422Error,
-} from "@app/utils/toolErrorHandler";
+  isSignupRequiredError,
+} from "@editor/utils/toolErrorHandler";
 import {
   StirlingFile,
   extractFiles,
   FileId,
   StirlingFileStub,
-} from "@app/types/fileContext";
-import { FILE_EVENTS } from "@app/services/errorUtils";
-import { zipFileService } from "@app/services/zipFileService";
-import { getFilenameWithoutExtension } from "@app/utils/fileUtils";
+} from "@editor/types/fileContext";
+import { FILE_EVENTS } from "@editor/services/errorUtils";
+import {
+  errorCodeOf,
+  reportToolFailure,
+  wasCancelled,
+} from "@editor/services/failureReporting";
+import { stashRetryPayload } from "@editor/services/notificationRetry";
+import { refreshNotificationsNow } from "@editor/hooks/useNotifications";
+import { useResolutionContinuation } from "@editor/hooks/tools/shared/useResolutionContinuation";
+import { useNotificationsAvailable } from "@editor/components/notifications/useNotificationsAvailable";
+import { zipFileService } from "@editor/services/zipFileService";
+import { getFilenameWithoutExtension } from "@editor/utils/fileUtils";
 import {
   createChildStub,
   generateProcessedFileMetadata,
-} from "@app/contexts/file/fileActions";
-import { createNewStirlingFileStub } from "@app/types/fileContext";
-import { ToolOperation } from "@app/types/file";
-import { trackEditorOperation } from "@app/services/analytics";
-import { useWillUseCloud } from "@app/hooks/useWillUseCloud";
-import { notifyPdfProcessingComplete } from "@app/services/desktopNotificationService";
+} from "@editor/contexts/file/fileActions";
+import { createNewStirlingFileStub } from "@editor/types/fileContext";
+import { ToolOperation } from "@editor/types/file";
+import { ensureBackendReady } from "@editor/services/backendReadinessGuard";
+import { trackEditorOperation } from "@editor/services/analytics";
+import { notifyToolCompleted } from "@editor/services/toolUsageTracker";
+import { useWillUseCloud } from "@editor/hooks/useWillUseCloud";
+import { useCreditCheck } from "@editor/hooks/useCreditCheck";
+import { useToolRunComplete } from "@editor/hooks/useToolRunComplete";
+import { notifyPdfProcessingComplete } from "@editor/services/desktopNotificationService";
 import {
   buildInputTracking,
   buildOutputPairs,
-} from "@app/hooks/tools/shared/toolOperationHelpers";
+} from "@editor/hooks/tools/shared/toolOperationHelpers";
 import {
   ToolType,
   defineSingleFileTool,
@@ -48,7 +75,7 @@ import {
   CustomToolOperationConfig,
   ProcessingProgress,
   ResponseHandler,
-} from "@app/hooks/tools/shared/toolOperationTypes";
+} from "@editor/hooks/tools/shared/toolOperationTypes";
 
 export {
   ToolType,
@@ -68,7 +95,7 @@ export type {
 };
 
 // Re-export for backwards compatibility
-export { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
+export { createStandardErrorHandler } from "@editor/utils/toolErrorHandler";
 
 /**
  * Shared hook for tool operations providing consistent error handling, progress tracking,
@@ -97,6 +124,7 @@ export const useToolOperation = <TParams>(
   const { actions: fileActions } = useFileContext();
   const { processFiles, cancelOperation: cancelApiCalls } =
     useToolApiCalls<TParams>();
+  const inspectionCancellation = useRef<AbortController | null>(null);
   const {
     generateThumbnails,
     createDownloadInfo,
@@ -114,7 +142,11 @@ export const useToolOperation = <TParams>(
       : config.endpoint
     : undefined;
 
+  const { checkCredits } = useCreditCheck(config.operationType, endpointString);
   const willUseCloud = useWillUseCloud(endpointString);
+  const continueResolutions = useResolutionContinuation();
+  const notificationsAvailable = useNotificationsAvailable();
+  const onToolRunComplete = useToolRunComplete();
 
   // Track last operation for undo functionality
   const lastOperationRef = useRef<{
@@ -123,16 +155,135 @@ export const useToolOperation = <TParams>(
     outputFileIds: FileId[];
   } | null>(null);
 
+  /**
+   * Record a failure and keep what a retry needs. Shared with the batch's per-input failures:
+   * one bad file in twenty is still a failure the user has to be told about.
+   */
+  const reportFailure = useCallback(
+    (
+      error: unknown,
+      fileIds: FileId[],
+      runtimeEndpoint: string | undefined,
+      params: TParams,
+    ) => {
+      if (fileIds.length === 0 || wasCancelled(error)) return;
+
+      void reportToolFailure({
+        operation: config.operationType,
+        error,
+        fileIds,
+      }).then(refreshNotificationsNow);
+
+      // Skipped where nothing could use it: a custom processor's request cannot be replayed
+      // generically, and a build with no bell has nothing to read the stash.
+      if (
+        !runtimeEndpoint ||
+        config.toolType === ToolType.custom ||
+        !notificationsAvailable
+      ) {
+        return;
+      }
+      // The request body, not TParams: buildFormData posts what toApiParams returns, and the two
+      // shapes are free to disagree. A tool with no mapper stashes its UI shape and says so, so
+      // the row keeps its plain retry without anything re-running those parameters unattended.
+      const apiParams = config.toApiParams?.(params);
+      void errorCodeOf(error).then((errorCode) =>
+        stashRetryPayload({
+          operation: config.operationType,
+          endpoint: runtimeEndpoint,
+          params: (apiParams ?? params) as Record<string, unknown>,
+          paramsMapped: apiParams !== undefined,
+          fileIds,
+          multiFile: config.toolType === ToolType.multiFile,
+          errorCode,
+          recordedAt: Date.now(),
+        }),
+      );
+    },
+    [config, notificationsAvailable],
+  );
+
+  const editsInBrowser = useCallback(
+    (endpoint: string | undefined) =>
+      !endpoint &&
+      config.endpoint === undefined &&
+      !!config.customProcessor &&
+      config.operationType !== "automate",
+    [config.customProcessor, config.endpoint, config.operationType],
+  );
+
+  const getCompatibleFiles = useCallback(
+    (params: TParams, selectedFiles: StirlingFile[]) => {
+      const endpoint =
+        typeof config.endpoint === "function"
+          ? config.endpoint(params)
+          : config.endpoint;
+      return selectedFiles.filter(
+        (file) =>
+          toolAcceptsFile(
+            endpoint ?? undefined,
+            selectors.getStirlingFileStub(file.fileId) ?? file,
+          ) &&
+          !signedPdfEditRefused(
+            getPdfAccess(file),
+            endpoint ?? undefined,
+            editsInBrowser(endpoint ?? undefined),
+          ),
+      );
+    },
+    [config.endpoint, editsInBrowser, selectors],
+  );
+
+  const eligibleFilesRef = useRef<StirlingFile[]>([]);
+  const getEligibleFiles = useCallback(
+    (params: TParams, selectedFiles: StirlingFile[]) => {
+      const eligibleFiles = getCompatibleFiles(params, selectedFiles).filter(
+        (file) => file.size > 0,
+      );
+      const previous = eligibleFilesRef.current;
+      if (
+        eligibleFiles.length === previous.length &&
+        eligibleFiles.every((file, index) => file === previous[index])
+      ) {
+        return previous;
+      }
+      eligibleFilesRef.current = eligibleFiles;
+      return eligibleFiles;
+    },
+    [getCompatibleFiles],
+  );
+
   const executeOperation = useCallback(
     async (params: TParams, selectedFiles: StirlingFile[]): Promise<void> => {
+      const policyIds = selectedFiles.flatMap((file) => {
+        const stub = selectors.getStirlingFileStub(file.fileId);
+        return stub ? policySourceIds(stub) : [file.fileId];
+      });
+      const cancellation = new AbortController();
+      inspectionCancellation.current?.abort();
+      inspectionCancellation.current = cancellation;
+      try {
+        assertFilesNotBlocked(policyIds);
+      } catch (error) {
+        actions.setError(extractErrorMessage(error));
+        return;
+      }
       // Validation
       if (selectedFiles.length === 0) {
         actions.setError(t("noFileSelected", "No file loaded"));
         return;
       }
 
+      const runtimeEndpoint: string | undefined = config.endpoint
+        ? typeof config.endpoint === "function"
+          ? (config.endpoint(params) ?? undefined)
+          : config.endpoint
+        : undefined;
+
+      const compatibleFiles = getCompatibleFiles(params, selectedFiles);
+
       // Handle zero-byte inputs explicitly: mark as error and continue with others
-      const zeroByteFiles = selectedFiles.filter((file) => file.size === 0);
+      const zeroByteFiles = compatibleFiles.filter((file) => file.size === 0);
       if (zeroByteFiles.length > 0) {
         try {
           for (const f of zeroByteFiles) {
@@ -142,7 +293,7 @@ export const useToolOperation = <TParams>(
           console.log("markFileError", e);
         }
       }
-      const validFiles: StirlingFile[] = selectedFiles.filter(
+      const validFiles: StirlingFile[] = compatibleFiles.filter(
         (file) => file.size > 0,
       );
       if (validFiles.length === 0) {
@@ -150,34 +301,28 @@ export const useToolOperation = <TParams>(
         return;
       }
 
-      // Block encrypted files from being sent to backend tools
-      const encryptedFiles = validFiles.filter((f) => {
-        const stub = selectors.getStirlingFileStub(f.fileId);
-        return stub?.processedFile?.isEncrypted === true;
-      });
-      if (encryptedFiles.length > 0) {
-        for (const ef of encryptedFiles) {
-          fileActions.openEncryptedUnlockPrompt(ef.fileId);
-        }
+      // Credit check — no-op in core builds, real check in desktop/SaaS versions.
+      // Pass runtime endpoint so the check can determine if this routes locally (no credits needed).
+      const creditError = await checkCredits(runtimeEndpoint);
+      if (creditError !== null) {
+        actions.setError(creditError);
+        return;
+      }
+
+      // Backend readiness check (will skip for SaaS-routed endpoints).
+      // Custom processors without an endpoint skip this — they manage their own backend calls.
+      const endpointForReadyCheck =
+        config.toolType !== ToolType.custom ? runtimeEndpoint : undefined;
+      const backendReady = await ensureBackendReady(endpointForReadyCheck);
+      if (!backendReady) {
         actions.setError(
           t(
-            "encryptedFilesBlocked",
-            "{{count}} files are password-protected. Unlock them first.",
-            {
-              count: encryptedFiles.length,
-            },
+            "backendHealth.offline",
+            "Embedded backend is offline. Please try again shortly.",
           ),
         );
         return;
       }
-
-      // Resolve the runtime endpoint from params (static string or function result).
-      // Custom processors may omit endpoint entirely — result is undefined in that case.
-      const runtimeEndpoint: string | undefined = config.endpoint
-        ? typeof config.endpoint === "function"
-          ? (config.endpoint(params) ?? undefined)
-          : config.endpoint
-        : undefined;
 
       // Reset state
       actions.setLoading(true);
@@ -191,24 +336,51 @@ export const useToolOperation = <TParams>(
       // Listen for global error file id events from HTTP interceptor during this run
       let externalErrorFileIds: string[] = [];
       const errorListener = (e: Event) => {
-        const detail = (e as CustomEvent)?.detail as any;
+        const detail = (e as CustomEvent<{ fileIds?: unknown }>)?.detail;
         if (detail?.fileIds) {
           externalErrorFileIds = Array.isArray(detail.fileIds)
             ? detail.fileIds
             : [];
         }
       };
-      window.addEventListener(
-        FILE_EVENTS.markError,
-        errorListener as EventListener,
-      );
+      window.addEventListener(FILE_EVENTS.markError, errorListener);
 
       try {
+        assertFilesNotBlocked(policyIds);
+        const permitted = await preflightPdfOperation(
+          validFiles,
+          runtimeEndpoint,
+          config.toolType !== ToolType.singleFile &&
+            config.operationType !== "extractPages",
+          (file) =>
+            fileActions.requestPdfOwnerAccess(
+              file.fileId,
+              t(`${config.operationType}.title`, config.operationType),
+            ),
+          cancellation.signal,
+          (file) =>
+            selectors.getStirlingFileStub(file.fileId)?.processedFile
+              ?.isEncrypted === true,
+          editsInBrowser(runtimeEndpoint),
+        );
+        if (!permitted) return;
         let processedFiles: File[];
         let successSourceIds: FileId[] = [];
+        let unprocessedSourceIds: FileId[] = [];
 
         // Use original files directly (no PDF metadata injection - history stored in IndexedDB)
-        const filesForAPI = extractFiles(validFiles);
+        const filesForAPI: File[] = [];
+        for (const file of validFiles) {
+          filesForAPI.push(
+            config.toolType === ToolType.singleFile
+              ? file
+              : await prepareUnlockedFile(
+                  file,
+                  runtimeEndpoint,
+                  cancellation.signal,
+                ),
+          );
+        }
 
         switch (config.toolType) {
           case ToolType.singleFile: {
@@ -233,9 +405,21 @@ export const useToolOperation = <TParams>(
             );
             processedFiles = result.outputFiles;
             successSourceIds = result.successSourceIds;
+            unprocessedSourceIds = result.unprocessedSourceIds;
+            // Reported here, not in the catch: this loop only throws when EVERY input failed,
+            // so a batch that lost one file to a bad PDF reaches the success path.
+            for (const failed of result.failedInputs) {
+              reportFailure(
+                failed.error,
+                [failed.fileId],
+                runtimeEndpoint,
+                params,
+              );
+            }
             console.debug("[useToolOperation] Multi-file results", {
               outputFiles: processedFiles.length,
               successSources: result.successSourceIds.length,
+              failedInputs: result.failedInputs.length,
             });
             break;
           }
@@ -253,7 +437,9 @@ export const useToolOperation = <TParams>(
               );
             }
 
-            const response = {} as any
+            const response = await apiClient.post(endpoint, formData, {
+              responseType: "blob",
+            });
 
             const responseBlob: Blob = response.data;
             const contentTypeHeader = response.headers?.["content-type"];
@@ -327,6 +513,32 @@ export const useToolOperation = <TParams>(
           }
         }
 
+        if (config.toolType !== ToolType.singleFile) {
+          if (config.operationType === "extractPages") {
+            if (processedFiles.length !== validFiles.length)
+              throw new Error(
+                "Unable to match extracted pages to their protection source.",
+              );
+            const protectedFiles: File[] = [];
+            for (const [index, file] of processedFiles.entries()) {
+              protectedFiles.push(
+                ...(await protectUnlockedResults(
+                  [file],
+                  [validFiles[index]],
+                  runtimeEndpoint,
+                )),
+              );
+            }
+            processedFiles = protectedFiles;
+          } else {
+            processedFiles = await protectUnlockedResults(
+              processedFiles,
+              validFiles,
+              runtimeEndpoint,
+            );
+          }
+        }
+
         // Normalize error flags across tool types: mark failures, clear successes
         try {
           const allInputIds = validFiles.map((f) => f.fileId);
@@ -341,7 +553,7 @@ export const useToolOperation = <TParams>(
           }
           // Mark errors on inputs that didn't succeed
           for (const id of allInputIds) {
-            if (!okSet.has(id)) {
+            if (!okSet.has(id) && !unprocessedSourceIds.includes(id)) {
               try {
                 fileActions.markFileError(id);
               } catch (_e) {
@@ -357,7 +569,11 @@ export const useToolOperation = <TParams>(
           // If backend told us which sources failed, prefer that mapping
           successSourceIds = validFiles
             .map((f) => f.fileId)
-            .filter((id) => !externalErrorFileIds.includes(id));
+            .filter(
+              (id) =>
+                !externalErrorFileIds.includes(id) &&
+                !unprocessedSourceIds.includes(id),
+            );
           // Also mark failed IDs immediately
           try {
             for (const badId of externalErrorFileIds) {
@@ -369,11 +585,11 @@ export const useToolOperation = <TParams>(
         }
 
         if (processedFiles.length > 0) {
+          assertFilesNotBlocked(policyIds);
           trackEditorOperation(
             config.operationType,
             successSourceIds.length || validFiles.length,
           );
-
           actions.setFiles(processedFiles);
 
           // Generate thumbnails and download URL concurrently
@@ -385,6 +601,7 @@ export const useToolOperation = <TParams>(
           actions.setGeneratingThumbnails(false);
 
           actions.setThumbnails(thumbnails);
+          assertFilesNotBlocked(policyIds);
 
           // Determine whether outputs are new versions of their inputs or independent artifacts.
           // A version operation produces exactly one output per successful input, all in the same
@@ -413,6 +630,12 @@ export const useToolOperation = <TParams>(
             validFiles,
             selectors,
           );
+
+          // Set by both branches so the usage tracker can move each document's
+          // tool chain from the inputs onto the outputs that replaced them.
+          let producedFileIds: FileId[] = [];
+          // Inputs left in the workbench - failed, or never attempted - keep their chain.
+          let consumedInputIds: FileId[] = [];
 
           if (isVersionOp) {
             // Output is a modified version of the input — link it to the input's version chain.
@@ -461,10 +684,12 @@ export const useToolOperation = <TParams>(
             const toConsumeInputIds = successSourceIds.filter((id) =>
               inputFileIds.includes(id),
             );
+            consumedInputIds = toConsumeInputIds;
             console.debug("[useToolOperation] Consuming files (version)", {
               inputCount: inputFileIds.length,
               toConsume: toConsumeInputIds.length,
             });
+            assertFilesNotBlocked(policyIds);
             const outputFileIds = await consumeFiles(
               toConsumeInputIds,
               outputStirlingFiles,
@@ -473,6 +698,7 @@ export const useToolOperation = <TParams>(
             // Tell the viewer to follow the replacement file — consumeFiles prepends the new file
             // to the list, so activeFileIndex would point to the wrong file without this.
             if (outputFileIds.length === 1) setActiveFileId(outputFileIds[0]);
+            producedFileIds = outputFileIds;
 
             // Notify on desktop when processing completes
             await notifyPdfProcessingComplete(outputFileIds.length);
@@ -503,6 +729,17 @@ export const useToolOperation = <TParams>(
               })),
               outputFileIds,
             };
+
+            // Outputs pair with the inputs that produced them, index for index, in this branch.
+            continueResolutions({
+              operation: config.operationType,
+              inputFileIds: validFiles.map((file) => file.fileId),
+              outputs: processedFiles.map((file, index) => ({
+                file,
+                fileId: outputFileIds[index] ?? null,
+                sourceFileId: successSourceIds[index] ?? null,
+              })),
+            });
           } else {
             // Outputs are independent artifacts (format conversion, merge, split).
             // Create fresh root stubs with no parent chain, then swap out only the inputs
@@ -524,15 +761,18 @@ export const useToolOperation = <TParams>(
             const toConsumeInputIds = successSourceIds.filter((id) =>
               inputFileIds.includes(id),
             );
+            consumedInputIds = toConsumeInputIds;
             console.debug("[useToolOperation] Consuming files (independent)", {
               inputCount: inputFileIds.length,
               toConsume: toConsumeInputIds.length,
             });
+            assertFilesNotBlocked(policyIds);
             const outputFileIds = await consumeFiles(
               toConsumeInputIds,
               outputStirlingFiles,
               outputStirlingFileStubs,
             );
+            producedFileIds = outputFileIds;
 
             // Notify on desktop when processing completes
             await notifyPdfProcessingComplete(outputFileIds.length);
@@ -557,9 +797,37 @@ export const useToolOperation = <TParams>(
               })),
               outputFileIds,
             };
+
+            // No per-output provenance here, so only a one-in one-out run can be paired.
+            continueResolutions({
+              operation: config.operationType,
+              inputFileIds: validFiles.map((file) => file.fileId),
+              outputs: processedFiles.map((file, index) => ({
+                file,
+                fileId: outputFileIds[index] ?? null,
+                sourceFileId: null,
+              })),
+            });
           }
+
+          // Feeds the recommended-tools ranking and the workflow history. Sent
+          // after the branch so each input document's chain can be carried onto
+          // the outputs that replaced it.
+          notifyToolCompleted({
+            toolId: config.operationType,
+            inputs: inputStirlingFileStubs.filter((stub) =>
+              consumedInputIds.includes(stub.id),
+            ),
+            outputFileIds: producedFileIds,
+          });
+          onToolRunComplete();
         }
-      } catch (error: any) {
+      } catch (error) {
+        if (cancellation.signal.aborted) return;
+        if (isSignupRequiredError(error)) {
+          actions.setStatus("");
+          return;
+        }
         try {
           const handled = await handle422Error(error, (id) =>
             fileActions.markFileError(id as FileId),
@@ -574,15 +842,22 @@ export const useToolOperation = <TParams>(
           void _e;
         }
 
+        // The whole run failed, so every input is a casualty.
+        reportFailure(
+          error,
+          validFiles.map((file) => file.fileId),
+          runtimeEndpoint,
+          params,
+        );
+
         const errorMessage =
           config.getErrorMessage?.(error) || extractErrorMessage(error);
         actions.setError(errorMessage);
         actions.setStatus("");
       } finally {
-        window.removeEventListener(
-          FILE_EVENTS.markError,
-          errorListener as EventListener,
-        );
+        if (inspectionCancellation.current === cancellation)
+          inspectionCancellation.current = null;
+        window.removeEventListener(FILE_EVENTS.markError, errorListener);
         actions.setLoading(false);
         actions.setProgress(null);
       }
@@ -591,6 +866,8 @@ export const useToolOperation = <TParams>(
       t,
       config,
       actions,
+      selectors,
+      fileActions,
       addFiles,
       consumeFiles,
       navActions,
@@ -600,10 +877,17 @@ export const useToolOperation = <TParams>(
       cleanupBlobUrls,
       extractZipFiles,
       willUseCloud,
+      checkCredits,
+      continueResolutions,
+      notificationsAvailable,
+      onToolRunComplete,
+      reportFailure,
+      getCompatibleFiles,
     ],
   );
 
   const cancelOperation = useCallback(() => {
+    inspectionCancellation.current?.abort();
     cancelApiCalls();
     actions.setLoading(false);
     actions.setProgress(null);
@@ -620,6 +904,7 @@ export const useToolOperation = <TParams>(
   // Cleanup on unmount to prevent memory leaks
   useEffect(() => {
     return () => {
+      inspectionCancellation.current?.abort();
       lastOperationRef.current = null;
     };
   }, []);
@@ -661,21 +946,22 @@ export const useToolOperation = <TParams>(
 
       // Show success message
       actions.setStatus(t("undoSuccess", "Operation undone successfully"));
-    } catch (error: any) {
+    } catch (error) {
       let errorMessage = extractErrorMessage(error);
 
       // Provide more specific error messages based on error type
-      if (error.message?.includes("Mismatch between input files")) {
+      const err = error as { message?: string; name?: string };
+      if (err.message?.includes("Mismatch between input files")) {
         errorMessage = t(
           "undoDataMismatch",
           "Cannot undo: operation data is corrupted",
         );
-      } else if (error.message?.includes("IndexedDB")) {
+      } else if (err.message?.includes("IndexedDB")) {
         errorMessage = t(
           "undoStorageError",
           "Undo completed but some files could not be saved to storage",
         );
-      } else if (error.name === "QuotaExceededError") {
+      } else if (err.name === "QuotaExceededError") {
         errorMessage = t(
           "undoQuotaError",
           "Cannot undo: insufficient storage space",
@@ -706,6 +992,7 @@ export const useToolOperation = <TParams>(
     willUseCloud,
 
     // Actions
+    getEligibleFiles,
     executeOperation,
     resetResults,
     clearError: actions.clearError,

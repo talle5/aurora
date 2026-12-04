@@ -1,1617 +1,858 @@
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import {
+  assertFilesNotBlocked,
+  policySourceIds,
+} from "@editor/services/policyFileGuard";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { isAxiosError } from "axios";
-import DescriptionIcon from "@mui/icons-material/DescriptionOutlined";
-
-import { useToolWorkflow } from "@app/contexts/ToolWorkflowContext";
+import { downloadFile } from "@editor/services/downloadService";
+import { assertPdfSessionEditable } from "@editor/services/pdfSessionUnlock";
 import {
-  useAllFiles,
-  useFileSelection,
-  useFileManagement,
-  useFileContext,
-} from "@app/contexts/FileContext";
+  getPdfAccess,
+  rememberPdfAccess,
+} from "@editor/services/pdfAccessService";
+import { useFileContext, useFileSelection } from "@editor/contexts/FileContext";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { useToolWorkflowActions } from "@editor/contexts/ToolWorkflowContext";
+import { createStirlingFilesAndStubs } from "@editor/services/fileStubHelpers";
+import type { FileId } from "@editor/types/file";
+import type { ToolId } from "@editor/types/toolId";
+import type { BaseToolProps } from "@editor/types/tool";
+import { useEditorStore } from "@editor/tools/pdfTextEditor/hooks/useEditorStore";
+import { useEditorSelection } from "@editor/tools/pdfTextEditor/hooks/useEditorSelection";
+import { useEditorOcr } from "@editor/tools/pdfTextEditor/hooks/useEditorOcr";
+import { setEditorSession } from "@editor/tools/pdfTextEditor/store/EditorSession";
+import { useIsMobile } from "@editor/hooks/useIsMobile";
 import {
-  useNavigationActions,
-  useNavigationState,
-} from "@app/contexts/NavigationContext";
-import { useViewer } from "@app/contexts/ViewerContext";
-import { createStirlingFilesAndStubs } from "@app/services/fileStubHelpers";
-import { BaseToolProps, ToolComponent } from "@app/types/tool";
-import type { FileId } from "@app/types/file";
-import { getDefaultWorkbench } from "@app/types/workbench";
-import { downloadTextAsFile } from "@app/utils/downloadUtils";
-import { getFilenameFromHeaders } from "@app/utils/fileResponseUtils";
-import { pdfWorkerManager } from "@app/services/pdfWorkerManager";
-import { Util } from "pdfjs-dist/legacy/build/pdf.mjs";
+  useDocumentLoader,
+  ensureAllPagesRead,
+} from "@editor/tools/pdfTextEditor/hooks/useDocumentLoader";
+import { useAutoLoadFile } from "@editor/tools/pdfTextEditor/hooks/useAutoLoadFile";
+import { useWorkbenchPin } from "@editor/tools/pdfTextEditor/hooks/useWorkbenchPin";
+import { useUnsavedChangesGuard } from "@editor/tools/pdfTextEditor/hooks/useUnsavedChangesGuard";
+import { useDeferredPanelView } from "@editor/tools/pdfTextEditor/hooks/useDeferredPanelView";
+import { useEditorTestGlobal } from "@editor/tools/pdfTextEditor/hooks/useEditorTestGlobal";
+import { useSelectionActions } from "@editor/tools/pdfTextEditor/hooks/useSelectionActions";
+import { useFontChangeWarning } from "@editor/tools/pdfTextEditor/components/fontPickFailure";
+import { useEditorKeyboardShortcuts } from "@editor/tools/pdfTextEditor/hooks/useEditorKeyboardShortcuts";
+import { useEditorClipboard } from "@editor/tools/pdfTextEditor/hooks/useEditorClipboard";
+import { useOpenAtViewerText } from "@editor/tools/pdfTextEditor/hooks/useOpenAtViewerText";
+import { SaveRiskModal } from "@editor/tools/pdfTextEditor/components/SaveRiskModal";
+import type { EditorDocument } from "@editor/tools/pdfTextEditor/model/EditorDocument";
+import { DiscardChangesModal } from "@editor/tools/pdfTextEditor/components/DiscardChangesModal";
+import { HelpOverlay } from "@editor/tools/pdfTextEditor/components/HelpOverlay";
+import { PasswordPromptModal } from "@editor/tools/pdfTextEditor/components/PasswordPromptModal";
+import { PermissionsPasswordButton } from "@editor/tools/pdfTextEditor/components/PermissionsPasswordButton";
+import { EditorPanelActions } from "@editor/tools/pdfTextEditor/components/EditorPanelActions";
+import { EditorSidebar } from "@editor/tools/pdfTextEditor/components/EditorSidebar";
+import { MobileEditorSheets } from "@editor/tools/pdfTextEditor/components/MobileEditorSheets";
+import { EditorFileInputs } from "@editor/tools/pdfTextEditor/components/EditorFileInputs";
+import { ViewerEditLayer } from "@editor/tools/pdfTextEditor/components/ViewerEditLayer";
 import {
-  PdfJsonDocument,
-  PdfJsonImageElement,
-  TextGroup,
-  PdfTextEditorViewData,
-  BoundingBox,
-  ConversionProgress,
-} from "@app/tools/pdfTextEditor/pdfTextEditorTypes";
+  ViewerEditActionBar,
+  ViewerEditToolbar,
+} from "@editor/tools/pdfTextEditor/components/ViewerEditToolbar";
+import { useRegisterViewerPageTool } from "@editor/contexts/viewer/ViewerPageTool";
 import {
-  deepCloneDocument,
-  getDirtyPages,
-  groupDocumentText,
-  restoreGlyphElements,
-  extractDocumentImages,
-  cloneImageElement,
-  cloneTextElement,
-  valueOr,
-} from "@app/tools/pdfTextEditor/pdfTextEditorUtils";
-import PdfTextEditorView from "@app/components/tools/pdfTextEditor/PdfTextEditorView";
-import PdfTextEditorSidebar from "@app/components/tools/pdfTextEditor/PdfTextEditorSidebar";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+  centredImageRect,
+  InsertImageCommand,
+} from "@editor/tools/pdfTextEditor/commands/InsertImageCommand";
+import { InsertTextCommand } from "@editor/tools/pdfTextEditor/commands/InsertTextCommand";
+import { jpegExifOrientation } from "@editor/utils/jpegOrientation";
+import { MergeRunsCommand } from "@editor/tools/pdfTextEditor/commands/MergeRunsCommand";
+import { UngroupParagraphCommand } from "@editor/tools/pdfTextEditor/commands/UngroupParagraphCommand";
+import { exportToBlob } from "@editor/tools/pdfTextEditor/util/exportPdf";
+import { assertEditorOcrAllowed } from "@editor/tools/pdfTextEditor/util/ocrProtection";
+import {
+  detectSaveRisks,
+  hasSaveRisks,
+  type SaveRisks,
+} from "@editor/tools/pdfTextEditor/util/documentRisks";
+import { preloadFallbackFontBytes } from "@editor/tools/pdfTextEditor/util/fallbackFont";
+import { useScanPrefit } from "@editor/tools/pdfTextEditor/hooks/useScanPrefit";
+import { visiblePageNumber } from "@editor/tools/pdfTextEditor/util/dom";
+import type {
+  GroupingMode,
+  WidthMode,
+} from "@editor/tools/pdfTextEditor/types";
 
-const WORKBENCH_VIEW_ID = "pdfTextEditorWorkbench";
-const WORKBENCH_ID = "custom:pdfTextEditor" as const;
+const INSERTED_IMAGE_RATIO = 0.4;
 
-const sanitizeBaseName = (name?: string | null): string => {
-  if (!name || name.trim().length === 0) {
-    return "document";
-  }
-  return name.replace(/\.[^.]+$/u, "");
-};
+export default function PdfTextEditor(_props: BaseToolProps) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const { store, state } = useEditorStore();
+  const load = useDocumentLoader(store);
+  const { activeFileId, setActiveFileId, scrollActions } = useViewer();
 
-const getAutoLoadKey = (file: File): string => {
-  const withId = file as File & { fileId?: string; quickKey?: string };
-  if (withId.fileId && typeof withId.fileId === "string") {
-    return withId.fileId;
-  }
-  if (withId.quickKey && typeof withId.quickKey === "string") {
-    return withId.quickKey;
-  }
-  return `${file.name}|${file.size}|${file.lastModified}`;
-};
-
-const normalizeLineArray = (
-  value: string | undefined | null,
-  expected: number,
-): string[] => {
-  const normalized = (value ?? "").replace(/\r/g, "");
-  if (expected <= 0) {
-    return [normalized];
-  }
-  const parts = normalized.split("\n");
-  if (parts.length === expected) {
-    return parts;
-  }
-  if (parts.length < expected) {
-    return parts.concat(Array(expected - parts.length).fill(""));
-  }
-  const head = parts.slice(0, Math.max(expected - 1, 0));
-  const tail = parts.slice(Math.max(expected - 1, 0)).join("\n");
-  return [...head, tail];
-};
-
-const cloneLineTemplate = (
-  line: TextGroup,
-  text?: string,
-  originalText?: string,
-): TextGroup => ({
-  ...line,
-  text: text ?? line.text,
-  originalText: originalText ?? line.originalText,
-  childLineGroups: null,
-  lineElementCounts: null,
-  lineSpacing: null,
-  elements: line.elements.map(cloneTextElement),
-  originalElements: line.originalElements.map(cloneTextElement),
-});
-
-const expandGroupToLines = (group: TextGroup): TextGroup[] => {
-  if (group.childLineGroups && group.childLineGroups.length > 0) {
-    const textLines = normalizeLineArray(
-      group.text,
-      group.childLineGroups.length,
-    );
-    const originalLines = normalizeLineArray(
-      group.originalText,
-      group.childLineGroups.length,
-    );
-    return group.childLineGroups.map((child, index) =>
-      cloneLineTemplate(child, textLines[index], originalLines[index]),
-    );
-  }
-  return [cloneLineTemplate(group)];
-};
-
-const mergeBoundingBoxes = (boxes: BoundingBox[]): BoundingBox => {
-  if (boxes.length === 0) {
-    return { left: 0, right: 0, top: 0, bottom: 0 };
-  }
-  return boxes.reduce(
-    (acc, box) => ({
-      left: Math.min(acc.left, box.left),
-      right: Math.max(acc.right, box.right),
-      top: Math.min(acc.top, box.top),
-      bottom: Math.max(acc.bottom, box.bottom),
-    }),
-    { ...boxes[0] },
+  const selection = useEditorSelection(store);
+  // A remount over a document still open carries on with its file, while the
+  // viewer still shows it.
+  const [initialSource] = useState(() =>
+    store.getState().hasDocument && store.source.fileId === activeFileId
+      ? store.source
+      : { fileId: null, fileName: null },
   );
-};
-
-const buildMergedGroupFromSelection = (
-  groups: TextGroup[],
-): TextGroup | null => {
-  if (groups.length === 0) {
-    return null;
-  }
-
-  const lineTemplates = groups.flatMap(expandGroupToLines);
-  if (lineTemplates.length <= 1) {
-    return null;
-  }
-
-  const lineTexts = lineTemplates.map((line) => line.text ?? "");
-  const lineOriginalTexts = lineTemplates.map(
-    (line) => line.originalText ?? "",
+  const [openedFileName, setOpenedFileNameState] = useState(
+    initialSource.fileName,
   );
-  const combinedOriginals = lineTemplates.flatMap((line) =>
-    line.originalElements.map(cloneTextElement),
+  const setOpenedFileName = useCallback(
+    (name: string | null) => {
+      store.source = { ...store.source, fileName: name };
+      setOpenedFileNameState(name);
+    },
+    [store],
   );
-  const combinedElements = combinedOriginals.map(cloneTextElement);
-  const mergedBounds = mergeBoundingBoxes(
-    lineTemplates.map((line) => line.bounds),
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // The workbench file being edited; save writes back to it. Mirrored into
+  // state so the viewer can tell which file's pages are editable.
+  const sourceFileIdRef = useRef<FileId | null>(initialSource.fileId);
+  const [sourceFileId, setSourceFileId] = useState<FileId | null>(
+    initialSource.fileId,
+  );
+  const setSourceFile = useCallback(
+    (id: FileId | null) => {
+      store.source = { ...store.source, fileId: id };
+      sourceFileIdRef.current = id;
+      setSourceFileId(id);
+    },
+    [store],
+  );
+  const { addFiles, consumeFiles, selectors } = useFileContext();
+  const { setSelectedFiles } = useFileSelection();
+  const { handleToolSelect } = useToolWorkflowActions();
+  // Saving replaces the workbench file, so for a moment the selection points at
+  // a file the editor has not adopted yet. Auto-load must sit that out.
+  const [applying, setApplying] = useState(false);
+
+  useEditorTestGlobal(store);
+  // Dropping the document discards its edits; the file is then reopened fresh.
+  const discardEdits = useCallback(() => store.clearDocument(), [store]);
+  const isDirty = useCallback(() => store.getState().dirty, [store]);
+  useUnsavedChangesGuard(state.dirty, isDirty);
+  const pinWorkbench = useWorkbenchPin();
+  // Opening a file can leave the workbench on Active Files, so landing a
+  // document pins the viewer back.
+  const handleFileChosen = useCallback(
+    (name: string, fileId?: FileId) => {
+      // The old document goes first: if the new file fails to open, a save
+      // must not write the old one over it.
+      store.clearDocument();
+      setOpenedFileName(name);
+      setSourceFile(fileId ?? null);
+      pinWorkbench();
+    },
+    [store, pinWorkbench, setOpenedFileName, setSourceFile],
+  );
+  const {
+    adopt: adoptFile,
+    cancel: cancelAutoLoad,
+    pendingSwitch,
+    confirmSwitch,
+    cancelSwitch,
+  } = useAutoLoadFile(load, handleFileChosen, sourceFileId, applying, state);
+
+  // The active file is the one being edited, including the new one a save
+  // writes in place of the original.
+  useEffect(() => {
+    if (sourceFileId) setActiveFileId(sourceFileId);
+  }, [sourceFileId, setActiveFileId]);
+  useOpenAtViewerText(store, sourceFileId);
+
+  // Warm the Unicode fallback font so a non-Latin edit can embed it instead of
+  // dropping the glyphs.
+  useEffect(() => {
+    void preloadFallbackFontBytes();
+  }, []);
+
+  useScanPrefit(store, state);
+
+  const sel = useSelectionActions(store);
+  const warnAboutFontChange = useFontChangeWarning();
+
+  // Guards against re-entrant saves while a (synchronous) serialize runs.
+  const savingRef = useRef(false);
+  // Pending save-risk warning (signatures/XFA) shown before the actual save.
+  const [saveRisks, setSaveRisks] = useState<SaveRisks | null>(null);
+  // docPtr the user already acknowledged risks for, so we don't re-nag.
+  const ackedRiskRef = useRef<{ doc: object; sig: string } | null>(null);
+  // Re-evaluated on EVERY save: the ack only covers the exact risk set the
+  // user saw. A new risk appearing later must warn again.
+  const unackedRisks = useCallback((doc: EditorDocument) => {
+    const risks = detectSaveRisks(doc);
+    if (!hasSaveRisks(risks)) return null;
+    const acked = ackedRiskRef.current;
+    return acked?.doc === doc && acked.sig === JSON.stringify(risks)
+      ? null
+      : risks;
+  }, []);
+
+  // Land the edit in the workbench the way every other tool does: replace the
+  // file it came from, or add it if the document was opened from disk. Without
+  // this the editor is an island and the next tool runs on the pre-edit bytes.
+  const applyToWorkbench = useCallback(
+    async (
+      blob: Blob,
+      filename: string,
+      toolId: ToolId = "pdfTextEditor",
+      isCurrent: () => boolean = () => true,
+    ): Promise<File | null> => {
+      const edited = new File([blob], filename, { type: "application/pdf" });
+      const sourceId = sourceFileIdRef.current;
+      const parentStub = sourceId
+        ? selectors.getStirlingFileStub(sourceId)
+        : null;
+      const policyIds = parentStub
+        ? policySourceIds(parentStub)
+        : [sourceId ?? undefined];
+      assertFilesNotBlocked(policyIds);
+      setApplying(true);
+      try {
+        if (toolId === "ocr")
+          assertEditorOcrAllowed(store.document, sourceId, t);
+        const sourceAccess = getPdfAccess(sourceId);
+        if (toolId === "pdfTextEditor" && sourceAccess?.encrypted) {
+          assertPdfSessionEditable(sourceAccess);
+          // PDFium native text exports preserve encryption and credentials; regression tests cover each supported cipher.
+          rememberPdfAccess(edited, sourceAccess);
+        }
+        if (sourceId && parentStub) {
+          const { stirlingFiles, stubs } = await createStirlingFilesAndStubs(
+            [edited],
+            parentStub,
+            toolId,
+          );
+          if (!isCurrent()) return null;
+          assertFilesNotBlocked(policyIds);
+          if (toolId === "ocr")
+            assertEditorOcrAllowed(store.document, sourceId, t);
+          await consumeFiles([sourceId], stirlingFiles, stubs);
+          // A file opened meanwhile is not the one just written.
+          if (!isCurrent()) return null;
+          // Claim the replacement before releasing the hold, otherwise the
+          // editor sees an unfamiliar selection and re-opens the file it just
+          // wrote, throwing away undo history.
+          if (stirlingFiles[0]) adoptFile(stirlingFiles[0]);
+          setSourceFile(stubs[0]?.id ?? null);
+          return stirlingFiles[0] ?? null;
+        }
+        if (!isCurrent()) return null;
+        const added = await addFiles([edited], {
+          selectFiles: true,
+          derivedFromTool: true,
+        });
+        if (!isCurrent()) return null;
+        if (added[0]) adoptFile(added[0]);
+        setSourceFile(added[0]?.fileId ?? null);
+        return added[0] ?? null;
+      } finally {
+        setApplying(false);
+      }
+    },
+    [addFiles, adoptFile, consumeFiles, selectors, setSourceFile, store, t],
   );
 
-  const spacingValues: number[] = [];
-  for (let index = 1; index < lineTemplates.length; index += 1) {
-    const prevBaseline =
-      lineTemplates[index - 1].baseline ??
-      lineTemplates[index - 1].bounds.bottom;
-    const currentBaseline =
-      lineTemplates[index].baseline ?? lineTemplates[index].bounds.bottom;
-    const spacing = Math.abs(prevBaseline - currentBaseline);
-    if (spacing > 0) {
-      spacingValues.push(spacing);
+  const applyOcrResult = useCallback(
+    async (file: File, isCurrent: () => boolean) => {
+      const stored = await applyToWorkbench(file, file.name, "ocr", isCurrent);
+      if (!stored || !isCurrent()) return;
+      setOpenedFileName(stored.name);
+      const loading = load(stored);
+      const token = store.currentLoadToken;
+      await loading;
+      if (mountedRef.current && store.isCurrentLoad(token)) pinWorkbench();
+    },
+    [applyToWorkbench, load, pinWorkbench, setOpenedFileName, store],
+  );
+  const ocr = useEditorOcr({
+    store,
+    fileName: openedFileName,
+    fileId: sourceFileId,
+    onComplete: applyOcrResult,
+  });
+
+  const doSave = useCallback(
+    async (download: boolean) => {
+      const doc = store.document;
+      if (!doc || savingRef.current || store.getState().loading) return;
+      savingRef.current = true;
+      store.setError(null);
+      const sourceId = sourceFileIdRef.current;
+      // A file switch confirmed while the export runs must not get these bytes.
+      const isCurrent = () =>
+        store.document === doc && sourceFileIdRef.current === sourceId;
+      try {
+        assertFilesNotBlocked([sourceId ?? undefined]);
+        assertPdfSessionEditable(getPdfAccess(sourceId));
+        // Yield once so React can paint the disabled/saving state before the
+        // synchronous PDFium serialize blocks the main thread.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (!isCurrent()) return;
+        // The position that is about to be written out. Anything the user edits
+        // while the export runs is NOT in these bytes, so it must stay dirty.
+        const exported = store.savedPosition();
+        const blob = await exportToBlob(doc);
+        const filename = openedFileName?.trim() || "edited.pdf";
+        // Apply first and unconditionally. Gating the write-back on the browser
+        // download dialog meant cancelling it silently discarded the save.
+        assertFilesNotBlocked([sourceId ?? undefined]);
+        if (!isCurrent()) return;
+        const saved = await applyToWorkbench(
+          blob,
+          filename,
+          "pdfTextEditor",
+          isCurrent,
+        );
+        // The write-back swaps the source file id, so only the document is compared.
+        if (!saved || store.document !== doc) return;
+        store.markSaved(exported);
+        if (download) {
+          assertFilesNotBlocked([sourceId ?? undefined]);
+          await downloadFile({ data: saved, filename });
+        }
+      } catch (err) {
+        // Surface the failure instead of silently dropping it - the user
+        // must not believe a broken save succeeded.
+        store.setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        savingRef.current = false;
+      }
+    },
+    [store, openedFileName, applyToWorkbench],
+  );
+
+  // Which action the risk modal is currently gating.
+  const pendingDownloadRef = useRef(false);
+
+  const runSave = useCallback(
+    async (download: boolean) => {
+      const doc = store.document;
+      if (!doc || savingRef.current || store.getState().loading) return;
+      const risks = unackedRisks(doc);
+      if (risks) {
+        pendingDownloadRef.current = download;
+        setSaveRisks(risks);
+        return;
+      }
+      await doSave(download);
+    },
+    [store, doSave, unackedRisks],
+  );
+
+  // Answers a risk warning raised from the app's unsaved-changes prompt.
+  const riskAnswerRef = useRef<((save: boolean) => void) | null>(null);
+  // A warning still open when the editor goes cancels, so the prompt that
+  // waits on it can close.
+  useEffect(
+    () => () => {
+      riskAnswerRef.current?.(false);
+      riskAnswerRef.current = null;
+    },
+    [],
+  );
+
+  const saveBeforeLeaving = useCallback(async () => {
+    const doc = store.document;
+    const risks = doc && unackedRisks(doc);
+    if (risks) {
+      const save = await new Promise<boolean>((resolve) => {
+        riskAnswerRef.current = resolve;
+        setSaveRisks(risks);
+      });
+      if (!save) throw new Error("Save cancelled at the risk warning");
     }
-  }
-  const averageSpacing =
-    spacingValues.length > 0
-      ? spacingValues.reduce((sum, value) => sum + value, 0) /
-      spacingValues.length
-      : null;
+    await doSave(false);
+    // doSave reports its failures in the editor; the prompt must stay open.
+    if (store.getState().dirty) throw new Error("Edits not saved");
+  }, [store, doSave, unackedRisks]);
 
-  const first = groups[0];
-  const lineElementCounts = lineTemplates.map((line) =>
-    Math.max(line.originalElements.length, 1),
+  const handleCancelSaveRisk = useCallback(() => {
+    setSaveRisks(null);
+    riskAnswerRef.current?.(false);
+    riskAnswerRef.current = null;
+  }, []);
+
+  const toggleFind = useCallback(
+    () => store.setFindOpen(!store.getState().findOpen),
+    [store],
   );
-  const paragraph: TextGroup = {
-    ...first,
-    text: lineTexts.join("\n"),
-    originalText: lineOriginalTexts.join("\n"),
-    elements: combinedElements,
-    originalElements: combinedOriginals,
-    bounds: mergedBounds,
-    lineSpacing: averageSpacing,
-    lineElementCounts: lineElementCounts.length > 1 ? lineElementCounts : null,
-    childLineGroups: lineTemplates.map((line, index) =>
-      cloneLineTemplate(line, lineTexts[index], lineOriginalTexts[index]),
+
+  useRegisterViewerPageTool(
+    useMemo(
+      () => ({
+        fileId: sourceFileId,
+        PageLayer: ViewerEditLayer,
+        Toolbar: ViewerEditToolbar,
+        // Small screens trade the viewer's page bar for the editing actions,
+        // once there is a document to act on.
+        BottomBar:
+          isMobile && state.hasDocument ? ViewerEditActionBar : undefined,
+        onDiscard: discardEdits,
+        onSave: saveBeforeLeaving,
+        onToggleFind: toggleFind,
+      }),
+      [
+        isMobile,
+        state.hasDocument,
+        sourceFileId,
+        discardEdits,
+        saveBeforeLeaving,
+        toggleFind,
+      ],
     ),
+  );
+
+  const handleSave = useCallback(() => void runSave(false), [runSave]);
+  const handleDownload = useCallback(() => void runSave(true), [runSave]);
+
+  const handleConfirmSaveRisk = useCallback(() => {
+    const doc = store.document;
+    if (doc) {
+      ackedRiskRef.current = {
+        doc,
+        sig: JSON.stringify(detectSaveRisks(doc)),
+      };
+    }
+    setSaveRisks(null);
+    const answer = riskAnswerRef.current;
+    riskAnswerRef.current = null;
+    if (answer) answer(true);
+    else void doSave(pendingDownloadRef.current);
+  }, [store, doSave]);
+
+  const handleInsertImage = useCallback(
+    async (file: File) => {
+      const doc = store.document;
+      if (!doc) return;
+      // Decode via an <img> element rather than createImageBitmap: the latter
+      // lacks codec support in some environments.
+      let decoded: { data: ImageData; width: number; height: number };
+      try {
+        decoded = await decodeImageFile(file);
+      } catch (err) {
+        store.setError(
+          err instanceof Error
+            ? err.message
+            : t(
+                "pdfTextEditor.error.decodeImage",
+                "Could not decode the selected image.",
+              ),
+        );
+        return;
+      }
+      // Keep the original JPEG bytes so the insert embeds them as-is
+      // (DCTDecode) instead of re-encoding decoded RGBA - far smaller output.
+      let jpegBytes: Uint8Array | undefined;
+      if (file.type === "image/jpeg") {
+        try {
+          jpegBytes = new Uint8Array(await file.arrayBuffer());
+          // The <img> decode above APPLIES EXIF orientation; the raw bytes
+          // don't.
+          if (jpegExifOrientation(jpegBytes) !== 1) jpegBytes = undefined;
+        } catch {
+          jpegBytes = undefined; // fall back to the bitmap path
+        }
+      }
+      // The document may have been reloaded while the image decoded; bail
+      // rather than insert against geometry from the wrong document.
+      if (store.document !== doc) return;
+      // Insert onto the page currently in view, read from fresh store state.
+      const pages = store.getState().pages;
+      const visibleIndex = visiblePageNumber();
+      const page = pages.find((p) => p.pageIndex === visibleIndex) ?? pages[0];
+      if (!page) return;
+      const rect = centredImageRect(
+        page.display,
+        decoded.width,
+        decoded.height,
+        INSERTED_IMAGE_RATIO,
+      );
+      const cmd = new InsertImageCommand({
+        pageIndex: page.pageIndex,
+        rgba: decoded.data.data,
+        pixelWidth: decoded.width,
+        pixelHeight: decoded.height,
+        ...rect,
+        jpegBytes,
+      });
+      store.dispatch(cmd);
+      if (cmd.insertedImageId) {
+        store.selection.selectImage(cmd.insertedImageId);
+      } else {
+        store.setError(
+          t(
+            "pdfTextEditor.error.insertImage",
+            "Could not insert the selected image.",
+          ),
+        );
+      }
+    },
+    [store, t],
+  );
+
+  /** Text of the object-level selection, or null when it carries none. */
+  const getSelectedText = useCallback((): string | null => {
+    const ids = store.selection.value.runIds;
+    if (ids.length === 0) return null;
+    const texts = store
+      .getState()
+      .pages.flatMap((p) => p.runs)
+      .filter((r) => ids.includes(r.id))
+      .map((r) => r.text);
+    return texts.length === 0 ? null : texts.join("\n");
+  }, [store]);
+
+  const hasSelection = useCallback(() => {
+    const s = store.selection.value;
+    return (
+      s.runIds.length > 0 || s.imageIds.length > 0 || s.shapeIds.length > 0
+    );
+  }, [store]);
+
+  // Paste: create a fresh InsertTextCommand on the currently-visible page,
+  // positioned in roughly the centre.
+  const insertPastedText = useCallback(
+    (text: string, stripFormatting: boolean) => {
+      const doc = store.document;
+      if (!doc) return;
+      // `stripFormatting` is honoured by normalising line endings and
+      // collapsing leading/trailing whitespace.
+      const normalised = stripFormatting
+        ? text.replace(/\r\n?/g, "\n").trim()
+        : text.replace(/\r\n?/g, "\n");
+      if (!normalised) return;
+      const pageIndex = visiblePageNumber();
+      const page = doc.page(pageIndex);
+      // Position roughly at the page centre, biased toward the upper third so
+      // multi-line paste has room to flow downward.
+      const anchor = page.display.invert(
+        page.width / 2 - 80,
+        page.height * 0.55,
+      );
+      const cmd = new InsertTextCommand({
+        pageIndex,
+        x: anchor.x,
+        y: anchor.y,
+        text: normalised,
+      });
+      store.dispatch(cmd);
+      if (cmd.insertedRunId) store.selection.selectOne(cmd.insertedRunId);
+    },
+    [store],
+  );
+
+  const handleFindNext = useCallback(
+    (reverse: boolean) => {
+      store.setFindOpen(true);
+      const button = document.querySelector<HTMLButtonElement>(
+        reverse
+          ? '[data-testid="pdf-editor-find-prev"]'
+          : '[data-testid="pdf-editor-find-next"]',
+      );
+      button?.click();
+    },
+    [store],
+  );
+
+  const handleEscape = useCallback(() => {
+    store.selection.clear();
+    store.setMode("select");
+    store.setHelpOpen(false);
+    store.setFindOpen(false);
+  }, [store]);
+
+  const handleUngroupSelection = useCallback(() => {
+    const doc = store.document;
+    if (!doc) return;
+    const ids = store.selection.value.runIds;
+    // Snapshot the target runs first - dispatching mutates page.runs, and
+    // the ungroup replaces the paragraph run with per-line runs.
+    const targets: Array<{ pageIndex: number; runId: string }> = [];
+    for (const pageIdx of doc.loadedPages().map((p) => p.index)) {
+      for (const r of doc.page(pageIdx).runs) {
+        if (!ids.includes(r.id)) continue;
+        if (r.paragraphMemberPtrs.length < 2) continue;
+        targets.push({ pageIndex: pageIdx, runId: r.id });
+      }
+    }
+    const resultIds: string[] = [];
+    for (const t of targets) {
+      const cmd = new UngroupParagraphCommand(t);
+      store.dispatch(cmd);
+      resultIds.push(...cmd.resultRunIds);
+    }
+    // Reconcile selection against the new run model so the toolbar keeps
+    // acting on real runs instead of the now-removed paragraph ids.
+    if (resultIds.length > 0) store.selection.selectMany(resultIds);
+    else store.selection.clear();
+  }, [store]);
+
+  const handleMergeSelection = useCallback(() => {
+    const doc = store.document;
+    if (!doc) return;
+    const selectedIds = new Set(store.selection.value.runIds);
+    if (selectedIds.size < 2) return;
+    const byPage = new Map<number, string[]>();
+    for (const page of doc.loadedPages()) {
+      for (const r of page.runs) {
+        if (!selectedIds.has(r.id)) continue;
+        const list = byPage.get(r.pageIndex) ?? [];
+        list.push(r.id);
+        byPage.set(r.pageIndex, list);
+      }
+    }
+    // Collect every page's new representative, then select them all once -
+    // selecting inside the loop left only the last page's merge selected.
+    const reps: string[] = [];
+    for (const [pageIndex, runIds] of byPage) {
+      if (runIds.length < 2) continue;
+      const cmd = new MergeRunsCommand({ pageIndex, runIds });
+      store.dispatch(cmd);
+      if (cmd.representativeRunId) reps.push(cmd.representativeRunId);
+    }
+    if (reps.length > 0) store.selection.selectMany(reps);
+  }, [store]);
+
+  useEditorKeyboardShortcuts({
+    store,
+    onUndo: useCallback(() => store.undo(), [store]),
+    onRedo: useCallback(() => store.redo(), [store]),
+    onSave: handleSave,
+    onDelete: sel.deleteSelection,
+    onDuplicate: sel.duplicateFirstSelected,
+    onSelectAll: useCallback(() => {
+      // Pages past the eager window hold no runs until they scroll into view,
+      // so reading the model as-is would select only part of the document.
+      ensureAllPagesRead(store);
+      const ids = store
+        .getState()
+        .pages.flatMap((p) => p.runs.map((r) => r.id));
+      if (ids.length > 0) store.selection.selectMany(ids);
+    }, [store]),
+    onToggleHelp: useCallback(
+      () => store.setHelpOpen(!store.getState().helpOpen),
+      [store],
+    ),
+    onOpenFind: useCallback(() => store.setFindOpen(true), [store]),
+    onFindNext: handleFindNext,
+    onEscape: handleEscape,
+    onMergeSelection: handleMergeSelection,
+    onToggleBold: useCallback(
+      () => void warnAboutFontChange(sel.toggleBold),
+      [warnAboutFontChange, sel.toggleBold],
+    ),
+    onToggleItalic: useCallback(
+      () => void warnAboutFontChange(sel.toggleItalic),
+      [warnAboutFontChange, sel.toggleItalic],
+    ),
+  });
+
+  useEditorClipboard({
+    hasSelection,
+    getSelectedText,
+    deleteSelection: sel.deleteSelection,
+    insertPastedText,
+  });
+
+  const openImagePicker = useCallback(() => {
+    document
+      .querySelector<HTMLInputElement>('[data-testid="pdf-editor-image-input"]')
+      ?.click();
+  }, []);
+
+  useEffect(() => {
+    setEditorSession({
+      fileName: openedFileName,
+      save: handleSave,
+      download: handleDownload,
+      pickImage: openImagePicker,
+      // The viewer mounts only the pages near the viewport.
+      revealPage: (pageIndex) => scrollActions.scrollToPage(pageIndex + 1),
+    });
+    return () => setEditorSession(null);
+  }, [
+    scrollActions,
+    openedFileName,
+    handleSave,
+    handleDownload,
+    openImagePicker,
+  ]);
+
+  const handleSubmitPassword = useCallback(
+    (password: string) => {
+      const file = store.pendingPasswordFile;
+      if (file) void load(file, password);
+    },
+    [store, load],
+  );
+
+  const handleCancelPassword = useCallback(() => {
+    const file = store.pendingPasswordFile;
+    if (file) cancelAutoLoad(file);
+    store.clearPasswordPrompt();
+  }, [store, cancelAutoLoad]);
+
+  const onSetGroupingMode = useCallback(
+    (mode: GroupingMode) => store.setGroupingMode(mode),
+    [store],
+  );
+  const onSetWidthMode = useCallback(
+    (m: WidthMode) => store.setWidthMode(m),
+    [store],
+  );
+  const onSetShowRulers = useCallback(
+    (show: boolean) => store.setShowRulers(show),
+    [store],
+  );
+  const runOcr = ocr.runOcr;
+  const onRunOcr = useCallback(() => {
+    if (!savingRef.current && !applying) void runOcr();
+  }, [applying, runOcr]);
+  const removePassword = useCallback(() => {
+    if (!sourceFileId) return;
+    setSelectedFiles([sourceFileId]);
+    handleToolSelect("removePassword");
+  }, [sourceFileId, setSelectedFiles, handleToolSelect]);
+  const onOpenFind = useCallback(() => {
+    if (store.toggleFindOpen()) pinWorkbench();
+  }, [store, pinWorkbench]);
+  const onShowHelp = useCallback(() => store.setHelpOpen(true), [store]);
+
+  // Deferred so the typed letter is drawn before the panel, which a burst of typing outdates.
+  const panel = useDeferredPanelView(state, selection);
+  const canUngroup = useMemo(() => {
+    const ids = panel.selection.runIds;
+    if (ids.length !== 1) return false;
+    const run = panel.state.pages
+      .flatMap((p) => p.runs)
+      .find((r) => r.id === ids[0]);
+    return !!run && (run.paragraphLineCount ?? 0) > 1;
+  }, [panel]);
+  const sidebarProps = {
+    store,
+    state: panel.state,
+    selection: panel.selection,
+    canGroup: panel.selection.runIds.length >= 2,
+    canUngroup,
+    onGroup: handleMergeSelection,
+    onUngroup: handleUngroupSelection,
+    onSetGroupingMode,
+    onSetWidthMode,
+    onSetShowRulers,
+    onRunOcr,
+    ocrRunning: ocr.running,
+    ocrAvailable: panel.state.loading && !ocr.running ? null : ocr.available,
+    ocrBlockedReason: ocr.blockedReason,
+    onRemovePassword: sourceFileId ? removePassword : undefined,
   };
 
-  return paragraph;
-};
-
-const splitParagraphGroup = (group: TextGroup): TextGroup[] => {
-  if (!group.childLineGroups || group.childLineGroups.length <= 1) {
-    return [];
-  }
-
-  const templateLines = group.childLineGroups.map((child) =>
-    cloneLineTemplate(child),
+  return (
+    <Stack
+      gap={0}
+      h="100%"
+      style={{ overflow: "hidden" }}
+      data-testid="pdf-editor-root"
+    >
+      {state.error && (
+        <Alert color="red" m="sm" data-testid="pdf-editor-error">
+          <Stack gap="xs">
+            <Text size="sm">{state.error}</Text>
+            <PermissionsPasswordButton
+              file={sourceFileId ? selectors.getFile(sourceFileId) : null}
+              onVerified={(file) => void load(file)}
+            />
+          </Stack>
+        </Alert>
+      )}
+      <EditorFileInputs onPickImage={handleInsertImage} />
+      <HelpOverlay
+        opened={state.helpOpen}
+        onClose={() => store.setHelpOpen(false)}
+      />
+      <SaveRiskModal
+        risks={saveRisks}
+        onConfirm={handleConfirmSaveRisk}
+        onCancel={handleCancelSaveRisk}
+      />
+      <PasswordPromptModal
+        prompt={state.passwordPrompt}
+        loading={state.loading}
+        onSubmit={handleSubmitPassword}
+        onCancel={handleCancelPassword}
+      />
+      <DiscardChangesModal
+        incomingFileName={pendingSwitch?.name ?? null}
+        onConfirm={confirmSwitch}
+        onCancel={cancelSwitch}
+      />
+      {isMobile ? (
+        <>
+          <MobileEditorSheets {...sidebarProps} />
+          <Text
+            size="sm"
+            c="dimmed"
+            p="md"
+            data-testid="pdf-editor-mobile-hint"
+          >
+            {t(
+              "pdfTextEditor.mobile.panelHint",
+              "Editing happens in the Workspace view. Tap text on the page to change it.",
+            )}
+          </Text>
+        </>
+      ) : (
+        <EditorSidebar {...sidebarProps} />
+      )}
+      {state.hasDocument && (
+        <EditorPanelActions
+          compact={isMobile}
+          onSave={handleSave}
+          onDownload={handleDownload}
+          onOpenFind={onOpenFind}
+          onShowHelp={onShowHelp}
+        />
+      )}
+    </Stack>
   );
-  const lineCount = templateLines.length;
-  const textLines = normalizeLineArray(group.text, lineCount);
-  const originalLines = normalizeLineArray(group.originalText, lineCount);
-  const baseCounts =
-    group.lineElementCounts && group.lineElementCounts.length === lineCount
-      ? [...group.lineElementCounts]
-      : templateLines.map((line) => Math.max(line.originalElements.length, 1));
+}
 
-  const totalOriginals = group.originalElements.length;
-  const counted = baseCounts.reduce((sum, count) => sum + count, 0);
-  if (counted < totalOriginals && baseCounts.length > 0) {
-    baseCounts[baseCounts.length - 1] += totalOriginals - counted;
-  }
-
-  let offset = 0;
-  return templateLines.map((template, index) => {
-    const take = Math.max(1, baseCounts[index] ?? 1);
-    const slice = group.originalElements
-      .slice(offset, offset + take)
-      .map(cloneTextElement);
-    offset += take;
-    return {
-      ...template,
-      id: `${group.id}-line-${index + 1}-${Date.now()}-${index}`,
-      text: textLines[index] ?? "",
-      originalText: originalLines[index] ?? "",
-      elements: slice.map(cloneTextElement),
-      originalElements: slice,
-      lineElementCounts: null,
-      lineSpacing: null,
-      childLineGroups: null,
-    };
-  });
-};
-
-const PdfTextEditor = ({ onComplete, onError }: BaseToolProps) => {
-  const { t } = useTranslation();
-  const {
-    registerCustomWorkbenchView,
-    unregisterCustomWorkbenchView,
-    setCustomWorkbenchViewData,
-    clearCustomWorkbenchViewData,
-    setLeftPanelView,
-  } = useToolWorkflow();
-  const { actions: navigationActions } = useNavigationActions();
-  const navigationState = useNavigationState();
-  const { addFiles } = useFileManagement();
-  const { consumeFiles, selectors } = useFileContext();
-
-  const [loadedDocument, setLoadedDocument] = useState<PdfJsonDocument | null>(
-    null,
-  );
-  const [groupsByPage, setGroupsByPage] = useState<TextGroup[][]>([]);
-  const [imagesByPage, setImagesByPage] = useState<PdfJsonImageElement[][]>([]);
-  const [selectedPage, setSelectedPage] = useState(0);
-  const [fileName, setFileName] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
-  const [isSavingToWorkbench, setIsSavingToWorkbench] = useState(false);
-  const [shouldNavigateAfterSave, setShouldNavigateAfterSave] = useState(false);
-  const [isConverting, setIsConverting] = useState(false);
-  const [conversionProgress, setConversionProgress] =
-    useState<ConversionProgress | null>(null);
-  const [forceSingleTextElement, setForceSingleTextElement] = useState(true);
-  const [groupingMode, setGroupingMode] = useState<
-    "auto" | "paragraph" | "singleLine"
-  >("auto");
-  const [hasVectorPreview, setHasVectorPreview] = useState(false);
-  const [pagePreviews, setPagePreviews] = useState<Map<number, string>>(
-    new Map(),
-  );
-  const [autoScaleText, setAutoScaleText] = useState(true);
-
-  // Lazy loading state
-  const [isLazyMode, setIsLazyMode] = useState(false);
-  const [cachedJobId, setCachedJobId] = useState<string | null>(null);
-  const [loadedImagePages, setLoadedImagePages] = useState<Set<number>>(
-    new Set(),
-  );
-  const [loadingImagePages, setLoadingImagePages] = useState<Set<number>>(
-    new Set(),
-  );
-
-  const originalImagesRef = useRef<PdfJsonImageElement[][]>([]);
-  const originalGroupsRef = useRef<TextGroup[][]>([]);
-  const imagesByPageRef = useRef<PdfJsonImageElement[][]>([]);
-  const lastLoadedFileRef = useRef<File | null>(null);
-  const autoLoadKeyRef = useRef<string | null>(null);
-  const sourceFileIdRef = useRef<FileId | null>(null);
-  const loadRequestIdRef = useRef(0);
-  const latestPdfRequestIdRef = useRef<number | null>(null);
-  const loadedDocumentRef = useRef<PdfJsonDocument | null>(null);
-  const loadedImagePagesRef = useRef<Set<number>>(new Set());
-  const loadingImagePagesRef = useRef<Set<number>>(new Set());
-  const pdfDocumentRef = useRef<PDFDocumentProxy | null>(null);
-  const previewRequestIdRef = useRef(0);
-  const previewRenderingRef = useRef<Set<number>>(new Set());
-  const pagePreviewsRef = useRef<Map<number, string>>(pagePreviews);
-  const previewScaleRef = useRef<Map<number, number>>(new Map());
-  const cachedJobIdRef = useRef<string | null>(null);
-  const previousCachedJobIdRef = useRef<string | null>(null);
-  const cacheRecoveryInProgressRef = useRef(false);
-  const cacheRecoveryAttemptsRef = useRef(0);
-  const recoverCacheAndReloadRef = useRef<() => Promise<boolean>>(
-    async () => false,
-  );
-
-  // Keep ref in sync with state for access in async callbacks
-  useEffect(() => {
-    loadedDocumentRef.current = loadedDocument;
-  }, [loadedDocument]);
-
-  useEffect(() => {
-    loadedImagePagesRef.current = new Set(loadedImagePages);
-  }, [loadedImagePages]);
-
-  useEffect(() => {
-    loadingImagePagesRef.current = new Set(loadingImagePages);
-  }, [loadingImagePages]);
-
-  useEffect(() => {
-    pagePreviewsRef.current = pagePreviews;
-  }, [pagePreviews]);
-
-  useEffect(() => {
-    return () => {
-      if (pdfDocumentRef.current) {
-        pdfWorkerManager.destroyDocument(pdfDocumentRef.current);
-        pdfDocumentRef.current = null;
-      }
-    };
-  }, []);
-
-  const isCacheUnavailableError = useCallback((error: unknown): boolean => {
-    const status = isAxiosError(error) ? error.response?.status : undefined;
-    // Treat any 410 as cache unavailable, since responseType: 'blob' makes
-    // it impossible to reliably check the JSON body
-    return status === 410;
-  }, []);
-
-  const dirtyPages = useMemo(
-    () =>
-      getDirtyPages(
-        groupsByPage,
-        imagesByPage,
-        originalGroupsRef.current,
-        originalImagesRef.current,
-      ),
-    [groupsByPage, imagesByPage],
-  );
-  const hasChanges = useMemo(() => dirtyPages.some(Boolean), [dirtyPages]);
-  const hasDocument = loadedDocument !== null;
-
-  // Sync hasChanges to navigation context so navigation guards can block
-  useEffect(() => {
-    navigationActions.setHasUnsavedChanges(hasChanges);
-    return () => {
-      navigationActions.setHasUnsavedChanges(false);
-    };
-  }, [hasChanges, navigationActions]);
-
-  // Navigate to files view AFTER the unsaved changes state is properly cleared
-  useEffect(() => {
-    if (shouldNavigateAfterSave && !navigationState.hasUnsavedChanges) {
-      setShouldNavigateAfterSave(false);
-      navigationActions.setToolAndWorkbench(null, getDefaultWorkbench());
-    }
-  }, [
-    shouldNavigateAfterSave,
-    navigationState.hasUnsavedChanges,
-    navigationActions,
-  ]);
-
-  const viewLabel = useMemo(
-    () => t("pdfTextEditor.viewLabel", "PDF Editor"),
-    [t],
-  );
-  const { selectedFiles } = useFileSelection();
-  const { files: allFiles } = useAllFiles();
-  const { activeFileId } = useViewer();
-
-  // The file the tool should auto-load: prefer the sidebar selection, then
-  // whatever the viewer is currently showing (so opening PDF Editor from the
-  // viewer picks up that file), then the single workbench file if there is
-  // only one. Returns null if the choice is ambiguous (no selection, no
-  // viewer file, and multiple files in the workbench).
-  const autoLoadFile = useMemo(() => {
-    if (selectedFiles[0]) return selectedFiles[0];
-    if (activeFileId) {
-      const viewerFile = allFiles.find(
-        (f) => (f.fileId as string) === activeFileId,
-      );
-      if (viewerFile) return viewerFile;
-    }
-    if (allFiles.length === 1) return allFiles[0];
-    return null;
-  }, [selectedFiles, activeFileId, allFiles]);
-
-  const resetToDocument = useCallback(
-    (
-      document: PdfJsonDocument | null,
-      mode: "auto" | "paragraph" | "singleLine",
-    ) => {
-      if (!document) {
-        setGroupsByPage([]);
-        setImagesByPage([]);
-        originalImagesRef.current = [];
-        imagesByPageRef.current = [];
-        setLoadedImagePages(new Set());
-        setLoadingImagePages(new Set());
-        loadedImagePagesRef.current = new Set();
-        loadingImagePagesRef.current = new Set();
-        setSelectedPage(0);
-        setIsLazyMode(false);
-        setCachedJobId(null);
-        cachedJobIdRef.current = null;
-        return;
-      }
-      const cloned = deepCloneDocument(document);
-      const groups = groupDocumentText(cloned, mode);
-      const images = extractDocumentImages(cloned);
-      const originalImages = images.map((page) => page.map(cloneImageElement));
-      originalImagesRef.current = originalImages;
-      originalGroupsRef.current = groups.map((page) =>
-        page.map((group) => ({ ...group })),
-      );
-      imagesByPageRef.current = images.map((page) =>
-        page.map(cloneImageElement),
-      );
-      const initialLoaded = new Set<number>();
-      originalImages.forEach((pageImages, index) => {
-        if (pageImages.length > 0) {
-          initialLoaded.add(index);
-        }
-      });
-      setGroupsByPage(groups);
-      setImagesByPage(images);
-      setLoadedImagePages(initialLoaded);
-      setLoadingImagePages(new Set());
-      loadedImagePagesRef.current = new Set(initialLoaded);
-      loadingImagePagesRef.current = new Set();
-      setSelectedPage(0);
-    },
-    [],
-  );
-
-  const clearPdfPreview = useCallback(() => {
-    previewRequestIdRef.current += 1;
-    previewRenderingRef.current.clear();
-    previewScaleRef.current.clear();
-    const empty = new Map<number, string>();
-    pagePreviewsRef.current = empty;
-    setPagePreviews(empty);
-    if (pdfDocumentRef.current) {
-      pdfWorkerManager.destroyDocument(pdfDocumentRef.current);
-      pdfDocumentRef.current = null;
-    }
-    setHasVectorPreview(false);
-  }, []);
-
-  const clearCachedJob = useCallback((jobId: string | null) => {
-    if (!jobId) {
-      return;
-    }
-    console.log(
-      `[PdfTextEditor] Cleaning up cached document for jobId: ${jobId}`,
-    );
-  }, []);
-
-  useEffect(() => {
-    // Clear old cached job when job ID changes
-    const previousJobId = previousCachedJobIdRef.current;
-    if (previousJobId && previousJobId !== cachedJobId) {
-      console.log(
-        `[PdfTextEditor] Clearing old cache for jobId: ${previousJobId}, new jobId: ${cachedJobId}`,
-      );
-      clearCachedJob(previousJobId);
-    }
-    // Update the previous jobId ref for next time
-    previousCachedJobIdRef.current = cachedJobId;
-  }, [cachedJobId, clearCachedJob]);
-
-  const initializePdfPreview = useCallback(
-    async (file: File) => {
-      const requestId = ++previewRequestIdRef.current;
+/** Decode an image File to RGBA via an <img> element + canvas. */
+function decodeImageFile(
+  file: File,
+): Promise<{ data: ImageData; width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
       try {
-        const buffer = await file.arrayBuffer();
-        const pdfDocument = await pdfWorkerManager.createDocument(buffer);
-        if (previewRequestIdRef.current !== requestId) {
-          pdfWorkerManager.destroyDocument(pdfDocument);
-          return;
-        }
-        if (pdfDocumentRef.current) {
-          pdfWorkerManager.destroyDocument(pdfDocumentRef.current);
-        }
-        pdfDocumentRef.current = pdfDocument;
-        previewRenderingRef.current.clear();
-        previewScaleRef.current.clear();
-        const empty = new Map<number, string>();
-        pagePreviewsRef.current = empty;
-        setPagePreviews(empty);
-        setHasVectorPreview(true);
-      } catch (error) {
-        if (previewRequestIdRef.current === requestId) {
-          console.warn(
-            "[PdfTextEditor] Failed to initialise PDF preview:",
-            error,
-          );
-          clearPdfPreview();
-        }
-      }
-    },
-    [clearPdfPreview],
-  );
-
-  // Load images for a page in lazy mode
-  const loadImagesForPage = useCallback(
-    async (pageIndex: number) => {
-      if (!isLazyMode) {
-        return;
-      }
-      if (!cachedJobId) {
-        console.log("[loadImagesForPage] No cached jobId, skipping");
-        return;
-      }
-      if (
-        loadedImagePagesRef.current.has(pageIndex) ||
-        loadingImagePagesRef.current.has(pageIndex)
-      ) {
-        return;
-      }
-
-      loadingImagePagesRef.current.add(pageIndex);
-      setLoadingImagePages((prev) => {
-        const next = new Set(prev);
-        next.add(pageIndex);
-        return next;
-      });
-      loadingImagePagesRef.current.delete(pageIndex);
-      setLoadingImagePages((prev) => {
-        const next = new Set(prev);
-        next.delete(pageIndex);
-        return next;
-      });
-
-    },
-    [isLazyMode, cachedJobId, isCacheUnavailableError],
-  );
-
-  const handleLoadFile = useCallback(
-    async (file: File | null) => {
-      if (!file) {
-        return;
-      }
-
-      lastLoadedFileRef.current = file;
-      const requestId = loadRequestIdRef.current + 1;
-      loadRequestIdRef.current = requestId;
-
-      const _fileKey = getAutoLoadKey(file);
-      const isPdf =
-        file.type === "application/pdf" ||
-        file.name.toLowerCase().endsWith(".pdf");
-
-      try {
-        let parsed: PdfJsonDocument | null = null;
-        let shouldUseLazyMode = false;
-        let pendingJobId: string | null = null;
-
-        if (isPdf) {
-          latestPdfRequestIdRef.current = requestId;
-          setIsConverting(true);
-          setConversionProgress({
-            percent: 0,
-            stage: "uploading",
-            message: "Uploading PDF file to server...",
-          });
-
-          const formData = new FormData();
-          formData.append("fileInput", file);
-
-          console.log("Sending conversion request with async=true");
-          setConversionProgress({
-            percent: 3,
-            stage: "processing",
-            message: "Starting conversion...",
-          });
-
-          let jobComplete = false;
-          let attempts = 0;
-          const maxAttempts = 600;
-          let pollDelay = 500;
-
-          while (!jobComplete && attempts < maxAttempts) {
-            await new Promise((resolve) => setTimeout(resolve, pollDelay));
-            attempts += 1;
-            if (pollDelay < 10000) {
-              pollDelay = Math.min(10000, Math.floor(pollDelay * 1.5));
-            }
-          }
-
-          if (!jobComplete) {
-            throw new Error("Conversion timed out");
-          }
-          if (!parsed) {
-            throw new Error("Conversion did not return JSON content");
-          }
-        } else {
-          const content = await file.text();
-          const docResult = JSON.parse(content) as PdfJsonDocument;
-          parsed = {
-            ...docResult,
-            pages: docResult.pages ?? [],
-          };
-          shouldUseLazyMode = false;
-          pendingJobId = null;
-        }
-
-        setConversionProgress(null);
-
-        if (loadRequestIdRef.current !== requestId) {
-          return;
-        }
-
-        if (!parsed) {
-          throw new Error("Failed to parse PDF JSON document");
-        }
-
-        console.log(
-          `[PdfTextEditor] Document loaded. Lazy image mode: ${shouldUseLazyMode}, Pages: ${parsed.pages?.length || 0}`,
-        );
-
-        if (isPdf) {
-          initializePdfPreview(file);
-        } else {
-          clearPdfPreview();
-        }
-
-        setLoadedDocument(parsed);
-        resetToDocument(parsed, groupingMode);
-        setIsLazyMode(shouldUseLazyMode);
-        const newJobId = shouldUseLazyMode ? pendingJobId : null;
-        setCachedJobId(newJobId);
-        cachedJobIdRef.current = newJobId;
-        setFileName(file.name);
-        setErrorMessage(null);
-      } catch (error) {
-        console.error("Failed to load file", error);
-        console.error("Error details:", {
-          message: error instanceof Error ? error.message : undefined,
-          response: isAxiosError(error) ? error.response?.data : undefined,
-          stack: error instanceof Error ? error.stack : undefined,
-        });
-
-        if (loadRequestIdRef.current !== requestId) {
-          return;
-        }
-
-        setLoadedDocument(null);
-        resetToDocument(null, groupingMode);
-        clearPdfPreview();
-        setIsLazyMode(false);
-        setCachedJobId(null);
-        cachedJobIdRef.current = null;
-
-        if (isPdf) {
-          const errorMsg =
-            (error instanceof Error ? error.message : undefined) ||
-            t(
-              "pdfTextEditor.conversionFailed",
-              "Failed to convert PDF. Please try again.",
-            );
-          setErrorMessage(errorMsg);
-          console.error("Setting error message:", errorMsg);
-        } else {
-          setErrorMessage(
-            t(
-              "pdfTextEditor.errors.invalidJson",
-              "Unable to read the JSON file. Ensure it was generated by the PDF to JSON tool.",
-            ),
-          );
-        }
-      } finally {
-        if (isPdf && latestPdfRequestIdRef.current === requestId) {
-          setIsConverting(false);
-        }
-      }
-    },
-    [groupingMode, resetToDocument, t],
-  );
-
-  const recoverCacheAndReload = useCallback(async () => {
-    if (cacheRecoveryInProgressRef.current) {
-      return false;
-    }
-    if (cacheRecoveryAttemptsRef.current >= 2) {
-      console.warn("[PdfTextEditor] Cache recovery limit reached");
-      return false;
-    }
-    cacheRecoveryAttemptsRef.current += 1;
-    const file = lastLoadedFileRef.current;
-    if (!file) {
-      console.warn("[PdfTextEditor] No file available for cache recovery");
-      return false;
-    }
-    cacheRecoveryInProgressRef.current = true;
-    try {
-      console.log(
-        "[PdfTextEditor] Automatically reloading file due to cache expiration...",
-      );
-      await handleLoadFile(file);
-      console.log("[PdfTextEditor] Cache recovery successful");
-      return true;
-    } catch (error) {
-      console.error("[PdfTextEditor] Cache recovery failed", error);
-      return false;
-    } finally {
-      cacheRecoveryInProgressRef.current = false;
-    }
-  }, [handleLoadFile]);
-
-  useEffect(() => {
-    recoverCacheAndReloadRef.current = recoverCacheAndReload;
-  }, [recoverCacheAndReload]);
-
-  // Wrapper for loading files from the dropzone - adds to workbench first
-  const handleLoadFileFromDropzone = useCallback(
-    async (file: File) => {
-      // Add the file to the workbench so it appears in the file list
-      const addedFiles = await addFiles([file]);
-      // Capture the file ID for save-to-workbench functionality
-      if (addedFiles.length > 0 && addedFiles[0].fileId) {
-        sourceFileIdRef.current = addedFiles[0].fileId;
-      }
-      // Then load it into the editor
-      void handleLoadFile(file);
-    },
-    [addFiles, handleLoadFile],
-  );
-
-  const handleSelectPage = useCallback(
-    (pageIndex: number) => {
-      setSelectedPage(pageIndex);
-      // Trigger lazy loading for images on the selected page
-      if (isLazyMode) {
-        void loadImagesForPage(pageIndex);
-      }
-    },
-    [isLazyMode, loadImagesForPage],
-  );
-
-  const handleGroupTextChange = useCallback(
-    (pageIndex: number, groupId: string, value: string) => {
-      setGroupsByPage((previous) =>
-        previous.map((groups, idx) =>
-          idx !== pageIndex
-            ? groups
-            : groups.map((group) =>
-              group.id === groupId ? { ...group, text: value } : group,
-            ),
-        ),
-      );
-    },
-    [],
-  );
-
-  const handleGroupDelete = useCallback(
-    (pageIndex: number, groupId: string) => {
-      console.log(`🗑️ Deleting group ${groupId} from page ${pageIndex}`);
-      setGroupsByPage((previous) => {
-        const updated = previous.map((groups, idx) => {
-          if (idx !== pageIndex) return groups;
-          const filtered = groups.filter((group) => group.id !== groupId);
-          console.log(
-            `   Before: ${groups.length} groups, After: ${filtered.length} groups`,
-          );
-          return filtered;
-        });
-        return updated;
-      });
-    },
-    [],
-  );
-
-  const handleMergeGroups = useCallback(
-    (pageIndex: number, groupIds: string[]): boolean => {
-      if (groupIds.length < 2) {
-        return false;
-      }
-      let updated = false;
-      setGroupsByPage((previous) =>
-        previous.map((groups, idx) => {
-          if (idx !== pageIndex) {
-            return groups;
-          }
-          const indices = groupIds
-            .map((id) => groups.findIndex((group) => group.id === id))
-            .filter((index) => index >= 0);
-          if (indices.length !== groupIds.length) {
-            return groups;
-          }
-          const sorted = [...indices].sort((a, b) => a - b);
-          for (let i = 1; i < sorted.length; i += 1) {
-            if (sorted[i] !== sorted[i - 1] + 1) {
-              return groups;
-            }
-          }
-          const selection = sorted.map((position) => groups[position]);
-          const merged = buildMergedGroupFromSelection(selection);
-          if (!merged) {
-            return groups;
-          }
-          const next = [
-            ...groups.slice(0, sorted[0]),
-            merged,
-            ...groups.slice(sorted[sorted.length - 1] + 1),
-          ];
-          updated = true;
-          return next;
-        }),
-      );
-      return updated;
-    },
-    [],
-  );
-
-  const handleUngroupGroup = useCallback(
-    (pageIndex: number, groupId: string): boolean => {
-      let updated = false;
-      setGroupsByPage((previous) =>
-        previous.map((groups, idx) => {
-          if (idx !== pageIndex) {
-            return groups;
-          }
-          const targetIndex = groups.findIndex((group) => group.id === groupId);
-          if (targetIndex < 0) {
-            return groups;
-          }
-          const targetGroup = groups[targetIndex];
-          const splits = splitParagraphGroup(targetGroup);
-          if (splits.length <= 1) {
-            return groups;
-          }
-          const next = [
-            ...groups.slice(0, targetIndex),
-            ...splits,
-            ...groups.slice(targetIndex + 1),
-          ];
-          updated = true;
-          return next;
-        }),
-      );
-      return updated;
-    },
-    [],
-  );
-
-  const handleImageTransform = useCallback(
-    (
-      pageIndex: number,
-      imageId: string,
-      next: {
-        left: number;
-        bottom: number;
-        width: number;
-        height: number;
-        transform: number[];
-      },
-    ) => {
-      setImagesByPage((previous) => {
-        const current = previous[pageIndex] ?? [];
-        let changed = false;
-        const updatedPage = current.map((image) => {
-          if ((image.id ?? "") !== imageId) {
-            return image;
-          }
-          const originalTransform =
-            image.transform ??
-            originalImagesRef.current[pageIndex]?.find(
-              (base) => (base.id ?? "") === imageId,
-            )?.transform;
-          const scaleXSign =
-            originalTransform && originalTransform.length >= 6
-              ? Math.sign(originalTransform[0]) || 1
-              : 1;
-          const scaleYSign =
-            originalTransform && originalTransform.length >= 6
-              ? Math.sign(originalTransform[3]) || 1
-              : 1;
-          const right = next.left + next.width;
-          const top = next.bottom + next.height;
-          const updatedImage: PdfJsonImageElement = {
-            ...image,
-            x: next.left,
-            y: next.bottom,
-            left: next.left,
-            bottom: next.bottom,
-            right,
-            top,
-            width: next.width,
-            height: next.height,
-            transform:
-              scaleXSign < 0 || scaleYSign < 0
-                ? [
-                  next.width * scaleXSign,
-                  0,
-                  0,
-                  next.height * scaleYSign,
-                  next.left,
-                  scaleYSign >= 0 ? next.bottom : next.bottom + next.height,
-                ]
-                : null,
-          };
-
-          const isSame =
-            Math.abs(valueOr(image.left, 0) - next.left) < 1e-4 &&
-            Math.abs(valueOr(image.bottom, 0) - next.bottom) < 1e-4 &&
-            Math.abs(valueOr(image.width, 0) - next.width) < 1e-4 &&
-            Math.abs(valueOr(image.height, 0) - next.height) < 1e-4;
-
-          if (!isSame) {
-            changed = true;
-          }
-          return updatedImage;
-        });
-
-        if (!changed) {
-          return previous;
-        }
-
-        const nextImages = previous.map((images, idx) =>
-          idx === pageIndex ? updatedPage : images,
-        );
-        if (imagesByPageRef.current.length <= pageIndex) {
-          imagesByPageRef.current.length = pageIndex + 1;
-        }
-        imagesByPageRef.current[pageIndex] = updatedPage.map(cloneImageElement);
-        return nextImages;
-      });
-    },
-    [],
-  );
-
-  const handleImageReset = useCallback((pageIndex: number, imageId: string) => {
-    const baseline = originalImagesRef.current[pageIndex]?.find(
-      (image) => (image.id ?? "") === imageId,
-    );
-    if (!baseline) {
-      return;
-    }
-    setImagesByPage((previous) => {
-      const current = previous[pageIndex] ?? [];
-      let changed = false;
-      const updatedPage = current.map((image) => {
-        if ((image.id ?? "") !== imageId) {
-          return image;
-        }
-        changed = true;
-        return cloneImageElement(baseline);
-      });
-
-      if (!changed) {
-        return previous;
-      }
-
-      const nextImages = previous.map((images, idx) =>
-        idx === pageIndex ? updatedPage : images,
-      );
-      if (imagesByPageRef.current.length <= pageIndex) {
-        imagesByPageRef.current.length = pageIndex + 1;
-      }
-      imagesByPageRef.current[pageIndex] = updatedPage.map(cloneImageElement);
-      return nextImages;
-    });
-  }, []);
-
-  const handleResetEdits = useCallback(() => {
-    if (!loadedDocument) {
-      return;
-    }
-    resetToDocument(loadedDocument, groupingMode);
-    setErrorMessage(null);
-  }, [groupingMode, loadedDocument, resetToDocument]);
-
-  const buildPayload = useCallback(() => {
-    if (!loadedDocument) {
-      return null;
-    }
-
-    const updatedDocument = restoreGlyphElements(
-      loadedDocument,
-      groupsByPage,
-      imagesByPageRef.current,
-      originalImagesRef.current,
-      forceSingleTextElement,
-    );
-    const baseName = sanitizeBaseName(
-      fileName || loadedDocument.metadata?.title || undefined,
-    );
-    return {
-      document: updatedDocument,
-      filename: `${baseName}.json`,
-    };
-  }, [fileName, forceSingleTextElement, groupsByPage, loadedDocument]);
-
-  const handleDownloadJson = useCallback(() => {
-    const payload = buildPayload();
-    if (!payload) {
-      return;
-    }
-
-    const { document, filename } = payload;
-    const serialized = JSON.stringify(document);
-    downloadTextAsFile(serialized, filename, "application/json");
-
-    if (onComplete) {
-      const exportedFile = new File([serialized], filename, {
-        type: "application/json",
-      });
-      onComplete([exportedFile]);
-    }
-  }, [buildPayload, onComplete]);
-
-  const handleGeneratePdf = useCallback(
-    async (skipComplete = false) => {
-      setIsGeneratingPdf(false);
-    },
-    [
-      buildPayload,
-      cachedJobId,
-      dirtyPages,
-      isLazyMode,
-      loadImagesForPage,
-      onComplete,
-      onError,
-      t,
-    ],
-  );
-
-  // Save changes to workbench (replaces the original file with edited version)
-  const handleSaveToWorkbench = useCallback(async () => {
-    setIsSavingToWorkbench(true);
-
-    try {
-      if (!sourceFileIdRef.current) {
-        console.warn(
-          "[PdfTextEditor] No source file ID available for save to workbench",
-        );
-        // Fall back to generating PDF download if no source file
-        await handleGeneratePdf(true);
-        return;
-      }
-
-      const sourceFileId = sourceFileIdRef.current;
-      const parentStub = selectors.getStirlingFileStub(sourceFileId);
-      if (!parentStub) {
-        console.warn(
-          "[PdfTextEditor] Could not find parent stub for save to workbench",
-        );
-        await handleGeneratePdf(true);
-        return;
-      }
-
-      const ensureImagesForPages = async (pageIndices: number[]) => {
-        const uniqueIndices = Array.from(new Set(pageIndices)).filter(
-          (index) => index >= 0,
-        );
-        if (uniqueIndices.length === 0) {
-          return;
-        }
-
-        for (const index of uniqueIndices) {
-          if (!loadedImagePagesRef.current.has(index)) {
-            await loadImagesForPage(index);
-          }
-        }
-
-        const maxWaitTime = 15000;
-        const pollInterval = 150;
-        const startWait = Date.now();
-        while (Date.now() - startWait < maxWaitTime) {
-          const allLoaded = uniqueIndices.every(
-            (index) =>
-              loadedImagePagesRef.current.has(index) &&
-              imagesByPageRef.current[index] !== undefined,
-          );
-          const anyLoading = uniqueIndices.some((index) =>
-            loadingImagePagesRef.current.has(index),
-          );
-          if (allLoaded && !anyLoading) {
-            return;
-          }
-          await new Promise((resolve) => setTimeout(resolve, pollInterval));
-        }
-
-        const missing = uniqueIndices.filter(
-          (index) => !loadedImagePagesRef.current.has(index),
-        );
-        if (missing.length > 0) {
-          throw new Error(
-            `Failed to load images for pages ${missing.map((i) => i + 1).join(", ")}`,
-          );
-        }
-      };
-
-      const currentDoc = loadedDocumentRef.current;
-      const totalPages = currentDoc?.pages?.length ?? 0;
-      const currentDirtyPages = getDirtyPages(
-        groupsByPage,
-        imagesByPage,
-        originalGroupsRef.current,
-        originalImagesRef.current,
-      );
-      const dirtyPageIndices = currentDirtyPages
-        .map((isDirty, index) => (isDirty ? index : -1))
-        .filter((index) => index >= 0);
-
-      let pdfBlob: Blob;
-      let downloadName: string;
-
-      const canUseIncremental =
-        isLazyMode && cachedJobId && dirtyPageIndices.length > 0;
-
-      if (canUseIncremental) {
-        await ensureImagesForPages(dirtyPageIndices);
-
-        try {
-          const payload = buildPayload();
-          if (!payload) {
-            throw new Error("Failed to build payload");
-          }
-
-          const { document, filename } = payload;
-          const dirtyPageSet = new Set(dirtyPageIndices);
-          const partialPages =
-            document.pages?.filter((_, index) => dirtyPageSet.has(index)) ?? [];
-
-          const partialDocument: PdfJsonDocument = {
-            // Incremental export only needs changed pages.
-            // Fonts/resources/content streams are resolved from server-side cache.
-            pages: partialPages,
-          };
-
-          const baseName = sanitizeBaseName(filename).replace(/-edited$/u, "");
-          const expectedName = `${baseName || "document"}.pdf`;
-          const response = {} as any;
-
-          const contentDisposition =
-            response.headers?.["content-disposition"] ?? "";
-          const detectedName = getFilenameFromHeaders(contentDisposition);
-          downloadName = detectedName || expectedName;
-          pdfBlob = response.data;
-        } catch (incrementalError) {
-          if (isLazyMode && cachedJobId) {
-            throw new Error(
-              "Incremental export failed for cached document. Please reload and retry.",
-              {
-                cause: incrementalError,
-              },
-            );
-          }
-          console.warn(
-            "[handleSaveToWorkbench] Incremental export failed, falling back to full export",
-            incrementalError,
-          );
-          // Fall through to full export
-          if (isLazyMode && totalPages > 0) {
-            const allPageIndices = Array.from(
-              { length: totalPages },
-              (_, index) => index,
-            );
-            await ensureImagesForPages(allPageIndices);
-          }
-
-          const payload = buildPayload();
-          if (!payload) {
-            throw new Error("Failed to build payload", {
-              cause: incrementalError,
-            });
-          }
-
-          const { document, filename } = payload;
-          const serialized = JSON.stringify(document);
-          const jsonFile = new File([serialized], filename, {
-            type: "application/json",
-          });
-
-          const formData = new FormData();
-          formData.append("fileInput", jsonFile);
-          const response = {} as any
-
-          const contentDisposition =
-            response.headers?.["content-disposition"] ?? "";
-          const detectedName = getFilenameFromHeaders(contentDisposition);
-          const baseName = sanitizeBaseName(filename).replace(/-edited$/u, "");
-          downloadName = detectedName || `${baseName || "document"}.pdf`;
-          pdfBlob = response.data;
-        }
-      } else {
-        if (isLazyMode && totalPages > 0) {
-          const allPageIndices = Array.from(
-            { length: totalPages },
-            (_, index) => index,
-          );
-          await ensureImagesForPages(allPageIndices);
-        }
-
-        const payload = buildPayload();
-        if (!payload) {
-          throw new Error("Failed to build payload");
-        }
-
-        const { document, filename } = payload;
-        const serialized = JSON.stringify(document);
-        const jsonFile = new File([serialized], filename, {
-          type: "application/json",
-        });
-
-        const formData = new FormData();
-        formData.append("fileInput", jsonFile);
-        const response = {} as any
-
-        const contentDisposition =
-          response.headers?.["content-disposition"] ?? "";
-        const detectedName = getFilenameFromHeaders(contentDisposition);
-        const baseName = sanitizeBaseName(filename).replace(/-edited$/u, "");
-        downloadName = detectedName || `${baseName || "document"}.pdf`;
-        pdfBlob = response.data;
-      }
-
-      // Create the new PDF file
-      const pdfFile = new File([pdfBlob], downloadName, {
-        type: "application/pdf",
-      });
-
-      // Create StirlingFile and stub for the output
-      const { stirlingFiles, stubs } = await createStirlingFilesAndStubs(
-        [pdfFile],
-        parentStub,
-        "pdfTextEditor",
-      );
-
-      // Replace the original file with the edited version
-      await consumeFiles([sourceFileId], stirlingFiles, stubs);
-
-      // Update the source file ID to point to the new file
-      sourceFileIdRef.current = stubs[0].id;
-
-      // Clear the unsaved changes flag - this will trigger the useEffect to navigate
-      // once React has processed the state update
-      navigationActions.setHasUnsavedChanges(false);
-      setErrorMessage(null);
-
-      // Set flag to trigger navigation after state update is processed
-      setShouldNavigateAfterSave(true);
-    } catch (error) {
-      console.error("Failed to save to workbench", error);
-      const message =
-        (isAxiosError(error) ? error.response?.data : undefined) ||
-        (error instanceof Error ? error.message : undefined) ||
-        t(
-          "pdfTextEditor.errors.pdfConversion",
-          "Unable to save changes to workbench.",
-        );
-      const msgString = typeof message === "string" ? message : String(message);
-      setErrorMessage(msgString);
-      if (onError) {
-        onError(msgString);
-      }
-    } finally {
-      setIsSavingToWorkbench(false);
-    }
-  }, [
-    buildPayload,
-    cachedJobId,
-    consumeFiles,
-    groupsByPage,
-    handleGeneratePdf,
-    imagesByPage,
-    isLazyMode,
-    loadImagesForPage,
-    navigationActions,
-    onError,
-    selectors,
-    t,
-  ]);
-
-  const requestPagePreview = useCallback(
-    async (pageIndex: number, scale: number) => {
-      if (!hasVectorPreview || !pdfDocumentRef.current) {
-        return;
-      }
-      const currentToken = previewRequestIdRef.current;
-      const recordedScale = previewScaleRef.current.get(pageIndex);
-      if (
-        pagePreviewsRef.current.has(pageIndex) &&
-        recordedScale !== undefined &&
-        Math.abs(recordedScale - scale) < 0.05
-      ) {
-        return;
-      }
-      if (previewRenderingRef.current.has(pageIndex)) {
-        return;
-      }
-      previewRenderingRef.current.add(pageIndex);
-      try {
-        const page = await pdfDocumentRef.current.getPage(pageIndex + 1);
-        const viewport = page.getViewport({ scale: Math.max(scale, 0.5) });
+        const width = img.naturalWidth || img.width;
+        const height = img.naturalHeight || img.height;
         const canvas = document.createElement("canvas");
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        const context = canvas.getContext("2d");
-        if (!context) {
-          page.cleanup();
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas 2D context unavailable"));
           return;
         }
-        await page.render({ canvas, canvasContext: context, viewport }).promise;
-
-        try {
-          const textContent = await page.getTextContent();
-          const maskMarginX = 0;
-          const maskMarginTop = 0;
-          const maskMarginBottom = Math.max(3 * scale, 3);
-          context.save();
-          context.globalCompositeOperation = "destination-out";
-          context.fillStyle = "#000000";
-          for (const item of textContent.items) {
-            // Skip TextMarkedContent items, only process TextItem
-            if (!("transform" in item)) continue;
-
-            const transform = Util.transform(
-              viewport.transform,
-              item.transform,
-            );
-            const a = transform[0];
-            const b = transform[1];
-            const c = transform[2];
-            const d = transform[3];
-            const e = transform[4];
-            const f = transform[5];
-            const angle = Math.atan2(b, a);
-
-            const width = (item.width || 0) * viewport.scale + maskMarginX * 2;
-            const fontHeight = Math.hypot(c, d);
-            const rawHeight = item.height
-              ? item.height * viewport.scale
-              : fontHeight;
-            const height = Math.max(
-              rawHeight + maskMarginTop + maskMarginBottom,
-              fontHeight + maskMarginTop + maskMarginBottom,
-            );
-            const baselineOffset = height - maskMarginBottom;
-
-            context.save();
-            context.translate(e, f);
-            context.rotate(angle);
-            context.fillRect(-maskMarginX, -baselineOffset, width, height);
-            context.restore();
-          }
-          context.restore();
-        } catch (textError) {
-          console.warn(
-            "[PdfTextEditor] Failed to strip text from preview",
-            textError,
-          );
-        }
-
-        // Also mask out images to prevent ghost/shadow images when they're moved
-        try {
-          const pageImages = imagesByPage[pageIndex] ?? [];
-          if (pageImages.length > 0) {
-            context.save();
-            context.globalCompositeOperation = "destination-out";
-            context.fillStyle = "#000000";
-            for (const image of pageImages) {
-              if (!image) continue;
-              // Get image bounds in PDF coordinates
-              const left = image.left ?? image.x ?? 0;
-              const bottom = image.bottom ?? image.y ?? 0;
-              const width =
-                image.width ?? Math.max((image.right ?? left) - left, 0);
-              const height =
-                image.height ?? Math.max((image.top ?? bottom) - bottom, 0);
-              const _right = left + width;
-              const top = bottom + height;
-
-              // Convert to canvas coordinates (PDF origin is bottom-left, canvas is top-left)
-              const canvasX = left * scale;
-              const canvasY = canvas.height - top * scale;
-              const canvasWidth = width * scale;
-              const canvasHeight = height * scale;
-              context.fillRect(canvasX, canvasY, canvasWidth, canvasHeight);
-            }
-            context.restore();
-          }
-        } catch (imageError) {
-          console.warn(
-            "[PdfTextEditor] Failed to strip images from preview",
-            imageError,
-          );
-        }
-        const dataUrl = canvas.toDataURL("image/png");
-        page.cleanup();
-        if (previewRequestIdRef.current !== currentToken) {
-          return;
-        }
-        previewScaleRef.current.set(pageIndex, scale);
-        setPagePreviews((prev) => {
-          const next = new Map(prev);
-          next.set(pageIndex, dataUrl);
-          return next;
-        });
-      } catch (error) {
-        console.warn("[PdfTextEditor] Failed to render page preview", error);
+        ctx.drawImage(img, 0, 0);
+        resolve({ data: ctx.getImageData(0, 0, width, height), width, height });
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
       } finally {
-        previewRenderingRef.current.delete(pageIndex);
+        URL.revokeObjectURL(url);
       }
-    },
-    [hasVectorPreview, imagesByPage],
-  );
-
-  // Re-group text when grouping mode changes without forcing a full reload
-  useEffect(() => {
-    const currentDocument = loadedDocumentRef.current;
-    if (currentDocument) {
-      resetToDocument(currentDocument, groupingMode);
-    }
-  }, [groupingMode, resetToDocument]);
-
-  const viewData = useMemo<PdfTextEditorViewData>(
-    () => ({
-      document: loadedDocument,
-      groupsByPage,
-      imagesByPage,
-      pagePreviews,
-      selectedPage,
-      dirtyPages,
-      hasDocument,
-      hasVectorPreview,
-      fileName,
-      errorMessage,
-      isGeneratingPdf,
-      isSavingToWorkbench,
-      isConverting,
-      conversionProgress,
-      hasChanges,
-      forceSingleTextElement,
-      groupingMode,
-      autoScaleText,
-      onAutoScaleTextChange: setAutoScaleText,
-      requestPagePreview,
-      onSelectPage: handleSelectPage,
-      onGroupEdit: handleGroupTextChange,
-      onGroupDelete: handleGroupDelete,
-      onImageTransform: handleImageTransform,
-      onImageReset: handleImageReset,
-      onReset: handleResetEdits,
-      onDownloadJson: handleDownloadJson,
-      onGeneratePdf: handleGeneratePdf,
-      onGeneratePdfForNavigation: async () => {
-        // Generate PDF without triggering tool completion
-        await handleGeneratePdf(true);
-      },
-      onSaveToWorkbench: handleSaveToWorkbench,
-      onForceSingleTextElementChange: setForceSingleTextElement,
-      onGroupingModeChange: setGroupingMode,
-      onMergeGroups: handleMergeGroups,
-      onUngroupGroup: handleUngroupGroup,
-      onLoadFile: handleLoadFileFromDropzone,
-    }),
-    [
-      handleMergeGroups,
-      handleUngroupGroup,
-      handleImageTransform,
-      handleSaveToWorkbench,
-      imagesByPage,
-      isSavingToWorkbench,
-      pagePreviews,
-      dirtyPages,
-      errorMessage,
-      fileName,
-      groupsByPage,
-      handleDownloadJson,
-      handleGeneratePdf,
-      handleGroupTextChange,
-      handleGroupDelete,
-      handleImageReset,
-      handleResetEdits,
-      handleSelectPage,
-      hasChanges,
-      hasDocument,
-      hasVectorPreview,
-      isGeneratingPdf,
-      isConverting,
-      conversionProgress,
-      loadedDocument,
-      selectedPage,
-      forceSingleTextElement,
-      groupingMode,
-      autoScaleText,
-      requestPagePreview,
-      setForceSingleTextElement,
-      handleLoadFileFromDropzone,
-    ],
-  );
-
-  const latestViewDataRef = useRef<PdfTextEditorViewData>(viewData);
-  latestViewDataRef.current = viewData;
-
-  // Trigger initial image loading in lazy mode
-  useEffect(() => {
-    if (isLazyMode && loadedDocument) {
-      void loadImagesForPage(selectedPage);
-    }
-  }, [isLazyMode, loadedDocument, selectedPage, loadImagesForPage]);
-
-  useEffect(() => {
-    if (!autoLoadFile) {
-      autoLoadKeyRef.current = null;
-      sourceFileIdRef.current = null;
-      return;
-    }
-
-    if (navigationState.selectedTool !== "pdfTextEditor") {
-      return;
-    }
-
-    const fileKey = getAutoLoadKey(autoLoadFile);
-    if (autoLoadKeyRef.current === fileKey) {
-      return;
-    }
-
-    autoLoadKeyRef.current = fileKey;
-    // Capture the source file ID for save-to-workbench functionality
-    sourceFileIdRef.current = autoLoadFile.fileId ?? null;
-    void handleLoadFile(autoLoadFile);
-  }, [autoLoadFile, navigationState.selectedTool, handleLoadFile]);
-
-  // Auto-navigate to workbench when tool is selected
-  const hasAutoOpenedWorkbenchRef = useRef(false);
-  useEffect(() => {
-    if (navigationState.selectedTool !== "pdfTextEditor") {
-      hasAutoOpenedWorkbenchRef.current = false;
-      return;
-    }
-
-    if (hasAutoOpenedWorkbenchRef.current) {
-      return;
-    }
-
-    hasAutoOpenedWorkbenchRef.current = true;
-    // Use timeout to ensure registration effect has run first
-    setTimeout(() => {
-      navigationActions.setWorkbench(WORKBENCH_ID);
-    }, 0);
-  }, [navigationActions, navigationState.selectedTool]);
-
-  // Register workbench view (re-runs when dependencies change)
-  useEffect(() => {
-    registerCustomWorkbenchView({
-      id: WORKBENCH_VIEW_ID,
-      workbenchId: WORKBENCH_ID,
-      label: viewLabel,
-      icon: <DescriptionIcon fontSize="small" />,
-      component: PdfTextEditorView,
-    });
-    setLeftPanelView("toolContent");
-    setCustomWorkbenchViewData(WORKBENCH_VIEW_ID, latestViewDataRef.current);
-  }, [
-    registerCustomWorkbenchView,
-    setCustomWorkbenchViewData,
-    setLeftPanelView,
-    viewLabel,
-  ]);
-
-  // Cleanup ONLY on component unmount (not on re-renders)
-  useEffect(() => {
-    return () => {
-      clearCustomWorkbenchViewData(WORKBENCH_VIEW_ID);
-      unregisterCustomWorkbenchView(WORKBENCH_VIEW_ID);
-      setLeftPanelView("toolPicker");
     };
-  }, []); // Empty deps = cleanup only on unmount
-
-  // Note: Compare tool doesn't auto-force workbench, and neither should we
-  // The workbench should be set when the tool is selected via proper channels
-  // (tool registry, tool picker, etc.) - not forced here
-
-  const lastSentViewDataRef = useRef<PdfTextEditorViewData | null>(null);
-
-  useEffect(() => {
-    if (lastSentViewDataRef.current === viewData) {
-      return;
-    }
-    lastSentViewDataRef.current = viewData;
-    setCustomWorkbenchViewData(WORKBENCH_VIEW_ID, viewData);
-  }, [setCustomWorkbenchViewData, viewData]);
-
-  // Render the sidebar with settings while editing happens in the custom workbench view.
-  return <PdfTextEditorSidebar data={viewData} />;
-};
-
-(PdfTextEditor as ToolComponent).tool = () => {
-  throw new Error("PDF Text Editor does not support automation operations.");
-};
-
-(PdfTextEditor as ToolComponent).getDefaultParameters = () => ({
-  groups: [],
-});
-
-export default PdfTextEditor as ToolComponent;
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not decode the selected image."));
+    };
+    img.src = url;
+  });
+}

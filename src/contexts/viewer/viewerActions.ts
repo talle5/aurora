@@ -4,8 +4,10 @@ import {
   ViewerBridgeRegistry,
   ScrollState,
   ZoomState,
-} from "@app/contexts/viewer/viewerBridges";
+} from "@editor/contexts/viewer/viewerBridges";
 import { PdfBookmarkObject, PdfAttachmentObject } from "@embedpdf/models";
+import { ZoomLevel, Point } from "@embedpdf/plugin-zoom";
+import { FormattedSelection } from "@embedpdf/plugin-selection";
 
 export interface ScrollActions {
   scrollToPage: (page: number, behavior?: "smooth" | "instant") => void;
@@ -19,7 +21,7 @@ export interface ZoomActions {
   zoomIn: () => void;
   zoomOut: () => void;
   toggleMarqueeZoom: () => void;
-  requestZoom: (level: any, center?: any) => void;
+  requestZoom: (level: ZoomLevel, center?: Point) => void;
   setZoomLevel: (factor: number) => void;
 }
 
@@ -30,9 +32,9 @@ export interface PanActions {
 }
 
 export interface SelectionActions {
-  copyToClipboard: () => void;
-  getSelectedText: () => string;
-  getFormattedSelection: () => any;
+  /** Resolves false when the document forbids copying or the clipboard write fails. */
+  copyToClipboard: () => Promise<boolean>;
+  getFormattedSelection: () => FormattedSelection[] | null;
   selectAll: (totalPages: number) => Promise<boolean>;
   selectWordAt: (pageIndex: number, x: number, y: number) => boolean;
 }
@@ -40,6 +42,10 @@ export interface SelectionActions {
 export interface SpreadActions {
   setSpreadMode: (mode: SpreadMode) => void;
   getSpreadMode: () => SpreadMode | null;
+  /**
+   * Dual page to single page, or back to the last dual pairing the user chose
+   * (cover page alone or not); pages 1-2 side by side until one is chosen.
+   */
   toggleSpreadMode: () => void;
 }
 
@@ -51,7 +57,7 @@ export interface RotationActions {
 }
 
 export interface SearchActions {
-  search: (query: string) => Promise<any> | undefined;
+  search: (query: string) => Promise<unknown> | undefined;
   next: () => void;
   previous: () => void;
   clear: () => void;
@@ -214,7 +220,7 @@ export function createViewerActions({
         api.toggleMarqueeZoom();
       }
     },
-    requestZoom: (level: any, center?: any) => {
+    requestZoom: (level: ZoomLevel, center?: Point) => {
       const api = registry.current.zoom?.api;
       if (api?.requestZoom) {
         api.requestZoom(level, center);
@@ -251,19 +257,9 @@ export function createViewerActions({
   };
 
   const selectionActions: SelectionActions = {
-    copyToClipboard: () => {
-      const api = registry.current.selection?.api;
-      if (api?.copyToClipboard) {
-        api.copyToClipboard();
-      }
-    },
-    getSelectedText: () => {
-      const api = registry.current.selection?.api;
-      if (api?.getSelectedText) {
-        return api.getSelectedText() ?? "";
-      }
-      return "";
-    },
+    copyToClipboard: () =>
+      registry.current.selection?.api?.copyToClipboard() ??
+      Promise.resolve(false),
     getFormattedSelection: () => {
       const api = registry.current.selection?.api;
       if (api?.getFormattedSelection) {

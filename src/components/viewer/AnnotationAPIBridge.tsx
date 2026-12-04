@@ -11,8 +11,9 @@ import type {
   AnnotationRect,
   AnnotationSelection,
   ClearDocumentAnnotationsResult,
-} from "@app/components/viewer/viewerTypes";
-import { useDocumentReady } from "@app/components/viewer/hooks/useDocumentReady";
+} from "@editor/components/viewer/viewerTypes";
+import { useDocumentReady } from "@editor/components/viewer/hooks/useDocumentReady";
+import { MARKUP_ANNOTATION_COLORS } from "@editor/components/viewer/annotationDefaults";
 
 type NoteIcon = NonNullable<AnnotationToolOptions["icon"]>;
 
@@ -154,17 +155,14 @@ const NOTE_ICON_MAP: Record<NoteIcon, PdfAnnotationIcon> = {
 };
 
 const DEFAULTS = {
-  highlight: "#ffd54f",
-  underline: "#ffb300",
-  strikeout: "#e53935",
-  squiggly: "#00acc1",
+  ...MARKUP_ANNOTATION_COLORS,
   ink: "#1f2933",
   inkHighlighter: "#ffd54f",
   text: "#111111",
   note: "#ffd54f",
-  shapeFill: "#0000ff",
-  shapeStroke: "#cf5b5b",
-  shapeOpacity: 0.5,
+  shapeFill: "transparent",
+  shapeStroke: "#000000",
+  shapeOpacity: 1,
 };
 
 const withCustomData = (options?: AnnotationToolOptions) =>
@@ -282,9 +280,9 @@ const TOOL_DEFAULT_BUILDERS: Record<AnnotationToolId, ToolDefaultsBuilder> = {
     opacity: options?.opacity ?? DEFAULTS.shapeOpacity,
     fillOpacity: options?.fillOpacity ?? DEFAULTS.shapeOpacity,
     strokeOpacity: options?.strokeOpacity ?? DEFAULTS.shapeOpacity,
-    borderWidth: options?.borderWidth ?? 1,
-    strokeWidth: options?.borderWidth ?? 1,
-    lineWidth: options?.borderWidth ?? 1,
+    borderWidth: options?.borderWidth ?? 8,
+    strokeWidth: options?.borderWidth ?? 8,
+    lineWidth: options?.borderWidth ?? 8,
     ...withCustomData(options),
   }),
   circle: (options) => ({
@@ -294,9 +292,9 @@ const TOOL_DEFAULT_BUILDERS: Record<AnnotationToolId, ToolDefaultsBuilder> = {
     opacity: options?.opacity ?? DEFAULTS.shapeOpacity,
     fillOpacity: options?.fillOpacity ?? DEFAULTS.shapeOpacity,
     strokeOpacity: options?.strokeOpacity ?? DEFAULTS.shapeOpacity,
-    borderWidth: options?.borderWidth ?? 1,
-    strokeWidth: options?.borderWidth ?? 1,
-    lineWidth: options?.borderWidth ?? 1,
+    borderWidth: options?.borderWidth ?? 8,
+    strokeWidth: options?.borderWidth ?? 8,
+    lineWidth: options?.borderWidth ?? 8,
     ...withCustomData(options),
   }),
   line: (options) => ({
@@ -325,8 +323,11 @@ const TOOL_DEFAULT_BUILDERS: Record<AnnotationToolId, ToolDefaultsBuilder> = {
   polyline: (options) => ({
     type: PdfAnnotationSubtype.POLYLINE,
     color: options?.color ?? "#1565c0",
+    strokeColor: options?.color ?? "#1565c0",
     opacity: options?.opacity ?? 1,
     borderWidth: options?.borderWidth ?? 2,
+    strokeWidth: options?.borderWidth ?? 2,
+    lineWidth: options?.borderWidth ?? 2,
     ...withCustomData(options),
   }),
   polygon: (options) => ({
@@ -336,9 +337,9 @@ const TOOL_DEFAULT_BUILDERS: Record<AnnotationToolId, ToolDefaultsBuilder> = {
     opacity: options?.opacity ?? DEFAULTS.shapeOpacity,
     fillOpacity: options?.fillOpacity ?? DEFAULTS.shapeOpacity,
     strokeOpacity: options?.strokeOpacity ?? DEFAULTS.shapeOpacity,
-    borderWidth: options?.borderWidth ?? 1,
-    strokeWidth: options?.borderWidth ?? 1,
-    lineWidth: options?.borderWidth ?? 1,
+    borderWidth: options?.borderWidth ?? 8,
+    strokeWidth: options?.borderWidth ?? 8,
+    lineWidth: options?.borderWidth ?? 8,
     ...withCustomData(options),
   }),
   stamp: buildStampDefaults,

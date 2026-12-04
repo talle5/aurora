@@ -1,29 +1,21 @@
-import { useState, useEffect, useRef } from "react";
-import type { GroupEnabledResult } from "@app/types/groupEnabled";
+import { useQuery } from "@tanstack/react-query";
+import { fetchGroupEnabled } from "@editor/api/config";
+import { qk } from "@editor/query/keys";
+import { CONFIG_STALE_TIME } from "@editor/query/staleTime";
+import type { GroupEnabledResult } from "@editor/types/groupEnabled";
 
 export type { GroupEnabledResult };
 
-/**
- * Checks whether a named feature group is enabled on the backend.
- * Returns { enabled: null } while loading, then true/false with an optional reason.
- */
+/** Null while loading; a failed check reads as disabled. */
 export function useGroupEnabled(group: string): GroupEnabledResult {
-  const [result, setResult] = useState<GroupEnabledResult>({
-    enabled: null,
-    unavailableReason: null,
+  const { data, isPending } = useQuery({
+    queryKey: qk.groupEnabled(group),
+    queryFn: () => fetchGroupEnabled(group),
+    staleTime: CONFIG_STALE_TIME,
   });
-  const isMountedRef = useRef(true);
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    setResult({ enabled: false, unavailableReason: null });
-  }, [group]);
-
-  return result;
+  return {
+    enabled: isPending ? null : (data ?? false),
+    unavailableReason: null,
+  };
 }

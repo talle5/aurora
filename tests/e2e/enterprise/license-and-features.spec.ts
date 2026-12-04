@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { ensureCookieConsent } from "@app/tests/helpers/login";
-import { bypassOnboarding } from "@app/tests/helpers/api-stubs";
-import { openSettings } from "@app/tests/helpers/ui-helpers";
+import { ensureCookieConsent } from "@editor/tests/helpers/login";
+import { bypassOnboarding } from "@editor/tests/helpers/api-stubs";
+import { openSettings } from "@editor/tests/helpers/ui-helpers";
 
 /**
  * License-gated feature surface validation. Drives the actual UI rather
@@ -22,7 +22,7 @@ async function uiLogin(page: import("@playwright/test").Page) {
   await page.locator("#email").fill(ADMIN);
   await page.locator("#password").fill(PASSWORD);
   await page.locator('button[type="submit"]').click();
-  await page.waitForURL("/", { timeout: 15_000 });
+  await page.waitForURL(/\/(editor|processor)/, { timeout: 15_000 });
   await expect(
     page.locator('[data-testid="config-button"]').first(),
   ).toBeVisible({ timeout: 15_000 });

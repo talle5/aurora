@@ -14,22 +14,22 @@ import {
   Mock,
 } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
-import { useConvertOperation } from "@app/hooks/tools/convert/useConvertOperation";
-import { useConvertParameters } from "@app/hooks/tools/convert/useConvertParameters";
-import { FileContextProvider } from "@app/contexts/FileContext";
-import { NavigationProvider } from "@app/contexts/NavigationContext";
-import { ToolRegistryProvider } from "@app/contexts/ToolRegistryProvider";
-import { PreferencesProvider } from "@app/contexts/PreferencesContext";
+import { useConvertOperation } from "@editor/hooks/tools/convert/useConvertOperation";
+import { useConvertParameters } from "@editor/hooks/tools/convert/useConvertParameters";
+import { FileContextProvider } from "@editor/contexts/FileContext";
+import { NavigationProvider } from "@editor/contexts/NavigationContext";
+import { ToolRegistryProvider } from "@editor/contexts/ToolRegistryProvider";
+import { PreferencesProvider } from "@editor/contexts/PreferencesContext";
 import { I18nextProvider } from "react-i18next";
-import i18n from "@app/i18n/config";
-import { detectFileExtension } from "@app/utils/fileUtils";
-import { FIT_OPTIONS } from "@app/constants/convertConstants";
+import i18n from "@editor/i18n/config";
+import { detectFileExtension } from "@editor/utils/fileUtils";
+import { FIT_OPTIONS } from "@editor/constants/convertConstants";
 import {
   createTestStirlingFile,
   createTestFilesWithId,
-} from "@app/tests/utils/testFileHelpers";
-import { allowConsole, expectConsole } from "@app/tests/failOnConsole";
-import { fileStorage } from "@app/services/fileStorage";
+} from "@editor/tests/utils/testFileHelpers";
+import { allowConsole, expectConsole } from "@editor/tests/failOnConsole";
+import { fileStorage } from "@editor/services/fileStorage";
 import { MantineProvider } from "@mantine/core";
 
 // Mock axios (for static methods like CancelToken, isCancel)
@@ -61,11 +61,22 @@ vi.mock("../../services/apiClient", () => ({
 }));
 
 // Import the mocked apiClient
-import apiClient from "@app/services/apiClient";
+import apiClient from "@editor/services/apiClient";
 const mockedApiClient = vi.mocked(apiClient);
+const onToolRunComplete = vi.hoisted(() => vi.fn());
+vi.mock("@editor/hooks/useToolRunComplete", () => ({
+  useToolRunComplete: () => onToolRunComplete,
+}));
+
+// Usage-recommendation tracking would add its own posts to the apiClient spy.
+vi.mock("../../services/toolUsageTracker", () => ({
+  notifyToolCompleted: vi.fn(),
+}));
 
 // Mock only essential services that are actually called by the tests
 vi.mock("../../services/fileStorage", () => ({
+  // FileContext subscribes to this to drop files whose bytes are unreadable.
+  onRecordUnreadable: () => () => {},
   fileStorage: {
     init: vi.fn().mockResolvedValue(undefined),
     storeFile: vi.fn().mockImplementation((file, thumbnail) => {
@@ -93,6 +104,23 @@ vi.mock("../../services/thumbnailGenerationService", () => ({
     cleanup: vi.fn(),
     destroy: vi.fn(),
   },
+}));
+
+vi.mock("@editor/utils/thumbnailUtils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@editor/utils/thumbnailUtils")>()),
+  generateThumbnailForFile: vi
+    .fn()
+    .mockResolvedValue("data:image/png;base64,fake-thumbnail"),
+  generateThumbnailPairWithMetadata: vi.fn().mockResolvedValue({
+    unrotated: {
+      thumbnail: "data:image/png;base64,fake-thumbnail",
+      pageCount: 1,
+    },
+    rotated: {
+      thumbnail: "data:image/png;base64,fake-thumbnail",
+      pageCount: 1,
+    },
+  }),
 }));
 
 const TestWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -171,6 +199,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "file-to-pdf",
         },
       );
 
@@ -225,6 +254,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "file-to-pdf",
         },
       );
     });
@@ -280,6 +310,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "img-to-pdf",
         },
       );
 
@@ -290,7 +321,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
       expect(files).toHaveLength(3);
     });
 
-    test("should detect mixed file types and use file-to-pdf endpoint", async () => {
+    test("converts mixed Office uploads individually and keeps the existing PDF", async () => {
       const { result: paramsResult } = renderHook(
         () => useConvertParameters(),
         {
@@ -346,11 +377,14 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         );
       });
 
+      expect(onToolRunComplete).toHaveBeenCalledTimes(1);
+      expect(mockedApiClient.post).toHaveBeenCalledTimes(2);
       expect(mockedApiClient.post).toHaveBeenCalledWith(
         "/api/v1/convert/file/pdf",
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "file-to-pdf",
         },
       );
     });
@@ -405,6 +439,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "html-to-pdf",
         },
       );
 
@@ -435,7 +470,6 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         "text/html",
       );
 
-      // Set up HTML conversion parameters
       act(() => {
         paramsResult.current.analyzeFileTypes([htmlFile]);
         paramsResult.current.updateParameter("htmlOptions", {
@@ -556,6 +590,7 @@ describe("Convert Tool - Smart Detection Integration Tests", () => {
         expect.any(FormData),
         {
           responseType: "blob",
+          endpointName: "pdf-to-pdfa",
         },
       );
     });

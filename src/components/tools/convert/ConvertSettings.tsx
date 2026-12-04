@@ -1,42 +1,44 @@
 import { useMemo } from "react";
 import { Stack, Text, Group, Divider, useMantineTheme } from "@mantine/core";
-import { Button } from "@app/ui/Button";
-import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import { Button } from "@editor/ui/Button";
+import { Icon } from "@editor/ui/Icon";
 import { useTranslation } from "react-i18next";
+import { useMultipleEndpointsEnabled } from "@editor/hooks/useEndpointConfig";
 import {
   isImageFormat,
   isWebFormat,
   getAvailableToExtensions as defaultGetAvailableToExtensions,
-} from "@app/utils/convertUtils";
-import { getConversionEndpoints } from "@app/data/toolsTaxonomy";
-import { useFileSelection } from "@app/contexts/FileContext";
-import { useFileState } from "@app/contexts/FileContext";
-import { detectFileExtension } from "@app/utils/fileUtils";
-import { usePreferences } from "@app/contexts/PreferencesContext";
-import { useConversionCloudStatus } from "@app/hooks/useConversionCloudStatus";
-import GroupedFormatDropdown from "@app/components/tools/convert/GroupedFormatDropdown";
-import ConvertToImageSettings from "@app/components/tools/convert/ConvertToImageSettings";
-import ConvertFromImageSettings from "@app/components/tools/convert/ConvertFromImageSettings";
-import ConvertFromWebSettings from "@app/components/tools/convert/ConvertFromWebSettings";
-import ConvertFromEmailSettings from "@app/components/tools/convert/ConvertFromEmailSettings";
-import ConvertFromCbzSettings from "@app/components/tools/convert/ConvertFromCbzSettings";
-import ConvertToCbzSettings from "@app/components/tools/convert/ConvertToCbzSettings";
-import ConvertToPdfaSettings from "@app/components/tools/convert/ConvertToPdfaSettings";
-import ConvertToPdfxSettings from "@app/components/tools/convert/ConvertToPdfxSettings";
-import ConvertFromCbrSettings from "@app/components/tools/convert/ConvertFromCbrSettings";
-import ConvertToCbrSettings from "@app/components/tools/convert/ConvertToCbrSettings";
-import ConvertFromEbookSettings from "@app/components/tools/convert/ConvertFromEbookSettings";
-import ConvertFromSvgSettings from "@app/components/tools/convert/ConvertFromSvgSettings";
-import ConvertToEpubSettings from "@app/components/tools/convert/ConvertToEpubSettings";
-import { ConvertParameters } from "@app/hooks/tools/convert/useConvertParameters";
+  getEndpointName,
+} from "@editor/utils/convertUtils";
+import { getConversionEndpoints } from "@editor/data/toolsTaxonomy";
+import { usePreferences } from "@editor/contexts/PreferencesContext";
+import { useToolActions } from "@editor/contexts/ToolActionsContext";
+import { useConversionCloudStatus } from "@editor/hooks/useConversionCloudStatus";
+import { useLocalProcessingOnly } from "@editor/hooks/useLocalProcessingOnly";
+import GroupedFormatDropdown from "@editor/components/tools/convert/GroupedFormatDropdown";
+import ConvertToImageSettings from "@editor/components/tools/convert/ConvertToImageSettings";
+import ConvertFromImageSettings from "@editor/components/tools/convert/ConvertFromImageSettings";
+import ConvertFromWebSettings from "@editor/components/tools/convert/ConvertFromWebSettings";
+import ConvertFromEmailSettings from "@editor/components/tools/convert/ConvertFromEmailSettings";
+import ConvertFromCbzSettings from "@editor/components/tools/convert/ConvertFromCbzSettings";
+import ConvertToCbzSettings from "@editor/components/tools/convert/ConvertToCbzSettings";
+import ConvertToPdfaSettings from "@editor/components/tools/convert/ConvertToPdfaSettings";
+import ConvertToPdfUaSettings from "@editor/components/tools/convert/ConvertToPdfUaSettings";
+import ConvertToPdfxSettings from "@editor/components/tools/convert/ConvertToPdfxSettings";
+import ConvertFromCbrSettings from "@editor/components/tools/convert/ConvertFromCbrSettings";
+import ConvertToCbrSettings from "@editor/components/tools/convert/ConvertToCbrSettings";
+import ConvertFromEbookSettings from "@editor/components/tools/convert/ConvertFromEbookSettings";
+import ConvertFromSvgSettings from "@editor/components/tools/convert/ConvertFromSvgSettings";
+import ConvertToEpubSettings from "@editor/components/tools/convert/ConvertToEpubSettings";
+import { ConvertParameters } from "@editor/hooks/tools/convert/useConvertParameters";
 import {
   FROM_FORMAT_OPTIONS,
   EXTENSION_TO_ENDPOINT,
   COLOR_TYPES,
   OUTPUT_OPTIONS,
   FIT_OPTIONS,
-} from "@app/constants/convertConstants";
-import { StirlingFile } from "@app/types/fileContext";
+} from "@editor/constants/convertConstants";
+import { StirlingFile } from "@editor/types/fileContext";
 
 interface ConvertSettingsProps {
   parameters: ConvertParameters;
@@ -48,6 +50,12 @@ interface ConvertSettingsProps {
     fromExtension: string,
   ) => Array<{ value: string; label: string; group: string }>;
   selectedFiles?: StirlingFile[];
+  /**
+   * Called with the newly chosen source format. The editor uses this to select the loaded files
+   * that match; surfaces without loaded files (automation, pipeline builder) simply omit it. Keeping
+   * the file-selection side effect out of here is what lets this component render outside FileContext.
+   */
+  onSourceFormatSelected?: (fromExtension: string) => void;
   disabled?: boolean;
 }
 
@@ -56,21 +64,34 @@ const ConvertSettings = ({
   onParameterChange,
   getAvailableToExtensions = defaultGetAvailableToExtensions,
   selectedFiles = [],
+  onSourceFormatSelected,
   disabled = false,
 }: ConvertSettingsProps) => {
   const { t } = useTranslation();
   const theme = useMantineTheme();
-  const { setSelectedFiles } = useFileSelection();
-  const { state, selectors } = useFileState();
-  const activeFiles = state.files.ids;
   const { preferences } = usePreferences();
+  const localProcessingOnly = useLocalProcessingOnly();
+  const hideUnavailableConversions =
+    localProcessingOnly || preferences.hideUnavailableConversions;
 
   const allEndpoints = useMemo(() => {
     const endpoints = getConversionEndpoints(EXTENSION_TO_ENDPOINT);
     return endpoints;
   }, []);
 
-  const { endpointStatus } = useMultipleEndpointsEnabled(allEndpoints);
+  const { endpointStatus, endpointDetails } =
+    useMultipleEndpointsEnabled(allEndpoints);
+  const { onEndpointUnavailableClick } = useToolActions();
+
+  const unlockedBySignIn = (fromExt: string, toExt: string): boolean => {
+    const endpointKey = getEndpointName(fromExt, toExt);
+    return (
+      !localProcessingOnly &&
+      !!onEndpointUnavailableClick &&
+      !!endpointKey &&
+      endpointDetails?.[endpointKey]?.reason === "NOT_SUPPORTED_LOCALLY"
+    );
+  };
 
   // Get comprehensive conversion status (availability + cloud routing)
   const conversionStatus = useConversionCloudStatus();
@@ -104,16 +125,21 @@ const ConvertSettings = ({
         (targetOption) =>
           isConversionAvailable(option.value, targetOption.value),
       );
+      const needsSignIn =
+        !hasAvailableConversions &&
+        availableConversions.some((targetOption) =>
+          unlockedBySignIn(option.value, targetOption.value),
+        );
 
       return {
         ...option,
-        enabled: hasAvailableConversions,
+        enabled: hasAvailableConversions || needsSignIn,
+        needsSignIn,
       };
     });
 
-    // Filter out unavailable source formats if preference is enabled
     let filteredOptions = baseOptions;
-    if (preferences.hideUnavailableConversions) {
+    if (hideUnavailableConversions) {
       filteredOptions = baseOptions.filter((opt) => opt.enabled !== false);
     }
 
@@ -138,7 +164,9 @@ const ConvertSettings = ({
   }, [
     parameters.fromExtension,
     endpointStatus,
-    preferences.hideUnavailableConversions,
+    endpointDetails,
+    onEndpointUnavailableClick,
+    hideUnavailableConversions,
     conversionStatus,
   ]);
 
@@ -153,19 +181,20 @@ const ConvertSettings = ({
         parameters.fromExtension,
         option.value,
       );
-      const usesCloud = doesConversionUseCloud(
-        parameters.fromExtension,
-        option.value,
-      );
+      const needsSignIn =
+        !enabled && unlockedBySignIn(parameters.fromExtension, option.value);
+      const usesCloud =
+        !needsSignIn &&
+        doesConversionUseCloud(parameters.fromExtension, option.value);
       return {
         ...option,
-        enabled,
+        enabled: enabled || needsSignIn,
         usesCloud,
+        needsSignIn,
       };
     });
 
-    // Filter out unavailable conversions if preference is enabled
-    if (preferences.hideUnavailableConversions) {
+    if (hideUnavailableConversions) {
       return enhanced.filter((opt) => opt.enabled !== false);
     }
 
@@ -173,7 +202,9 @@ const ConvertSettings = ({
   }, [
     parameters.fromExtension,
     endpointStatus,
-    preferences.hideUnavailableConversions,
+    endpointDetails,
+    onEndpointUnavailableClick,
+    hideUnavailableConversions,
     conversionStatus,
   ]);
 
@@ -212,7 +243,6 @@ const ConvertSettings = ({
       dpi: 150,
     });
     onParameterChange("ebookOptions", {
-      embedAllFonts: false,
       includeTableOfContents: false,
       includePageNumbers: false,
       optimizeForEbook: false,
@@ -233,39 +263,12 @@ const ConvertSettings = ({
     onParameterChange("toExtension", autoTarget);
   };
 
-  const filterFilesByExtension = (extension: string) => {
-    const files = activeFiles
-      .map((fileId) => selectors.getFile(fileId))
-      .filter(Boolean) as StirlingFile[];
-    return files.filter((file) => {
-      const fileExtension = detectFileExtension(file.name);
-
-      if (extension === "any") {
-        return true;
-      } else if (extension === "image") {
-        return isImageFormat(fileExtension);
-      } else {
-        return fileExtension === extension;
-      }
-    });
-  };
-
-  const updateFileSelection = (files: StirlingFile[]) => {
-    const fileIds = files.map((file) => file.fileId);
-    setSelectedFiles(fileIds);
-  };
-
   const handleFromExtensionChange = (value: string) => {
     onParameterChange("fromExtension", value);
     setAutoTargetExtension(value);
     resetParametersToDefaults();
-
-    if (activeFiles.length > 0) {
-      const matchingFiles = filterFilesByExtension(value);
-      updateFileSelection(matchingFiles);
-    } else {
-      updateFileSelection([]);
-    }
+    // Editor-only: let the host select the loaded files matching this source format.
+    onSourceFormatSelected?.(value);
   };
 
   const handleToExtensionChange = (value: string) => {
@@ -350,11 +353,10 @@ const ConvertSettings = ({
                   "Select a source format first",
                 )}
               </Text>
-              <KeyboardArrowDownIcon
-                style={{
-                  fontSize: "1rem",
-                  color: "var(--select-placeholder-text)",
-                }}
+              <Icon
+                name="chevron-down"
+                size={"1rem"}
+                style={{ color: "var(--select-placeholder-text)" }}
               />
             </Group>
           </Button>
@@ -473,6 +475,20 @@ const ConvertSettings = ({
           <>
             <Divider />
             <ConvertToPdfaSettings
+              parameters={parameters}
+              onParameterChange={onParameterChange}
+              selectedFiles={selectedFiles}
+              disabled={disabled}
+            />
+          </>
+        )}
+
+      {/* PDF to PDF/UA options */}
+      {parameters.fromExtension === "pdf" &&
+        parameters.toExtension === "pdfua" && (
+          <>
+            <Divider />
+            <ConvertToPdfUaSettings
               parameters={parameters}
               onParameterChange={onParameterChange}
               selectedFiles={selectedFiles}

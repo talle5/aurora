@@ -1,4 +1,4 @@
-import { test, expect } from "@app/tests/helpers/stub-test-base";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
 import type { Page } from "@playwright/test";
 
 /**
@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
  * the builder save flow, and the per-automation menu.
  *
  * Live runs (actually executing a pipeline against a real backend) live in
- * `src/core/tests/live/automate-chain.spec.ts`.
+ * `src/editor/core/tests/live/automate-chain.spec.ts`.
  */
 
 /**

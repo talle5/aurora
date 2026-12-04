@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
 import { Badge, Group, Stack, Text } from "@mantine/core";
-import { SegmentedControl } from "@app/ui/SegmentedControl";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import type {
   CompareResultPixelData,
   ComparePixelPageResult,
-} from "@app/types/compare";
-import "@app/components/tools/compare/compareView.css";
+} from "@editor/types/compare";
+import "@editor/components/tools/compare/compareView.css";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface ComparePixelWorkbenchViewProps {
   result: CompareResultPixelData;
@@ -70,6 +71,7 @@ const PixelPageCard = ({
         <div className="compare-pixel-triptych">
           <figure>
             <img
+              className={privateContentClassName}
               src={page.baseImageUrl}
               alt={t("compare.pixel.base", "Original")}
               loading="lazy"
@@ -80,6 +82,7 @@ const PixelPageCard = ({
           </figure>
           <figure>
             <img
+              className={privateContentClassName}
               src={page.diffImageUrl}
               alt={t("compare.pixel.diff", "Differences")}
               loading="lazy"
@@ -90,6 +93,7 @@ const PixelPageCard = ({
           </figure>
           <figure>
             <img
+              className={privateContentClassName}
               src={page.comparisonImageUrl}
               alt={t("compare.pixel.comparison", "Edited")}
               loading="lazy"
@@ -104,6 +108,7 @@ const PixelPageCard = ({
       {viewMode === "diff-only" && (
         <figure>
           <img
+            className={privateContentClassName}
             src={page.diffImageUrl}
             alt={t("compare.pixel.diff", "Differences")}
             loading="lazy"
@@ -120,14 +125,14 @@ const PixelPageCard = ({
             alt={t("compare.pixel.base", "Original")}
             loading="lazy"
             decoding="async"
-            className="compare-pixel-overlay-img"
+            className={`compare-pixel-overlay-img ${privateContentClassName}`}
           />
           <img
             src={page.diffImageUrl}
             alt={t("compare.pixel.diff", "Differences")}
             loading="lazy"
             decoding="async"
-            className="compare-pixel-overlay-img compare-pixel-overlay-top"
+            className={`compare-pixel-overlay-img compare-pixel-overlay-top ${privateContentClassName}`}
           />
         </div>
       )}
@@ -170,7 +175,7 @@ const ComparePixelWorkbenchView = ({
         <SegmentedControl
           size="sm"
           value={viewMode}
-          onChange={(value) => setViewMode(value as PixelViewMode)}
+          onChange={(value) => setViewMode(value)}
           options={[
             {
               value: "side-by-side",
@@ -188,7 +193,7 @@ const ComparePixelWorkbenchView = ({
       {result.warnings.length > 0 && (
         <Stack gap={4}>
           {result.warnings.map((w, i) => (
-            <Text key={i} size="xs" c="yellow.7">
+            <Text key={i} size="xs" c="var(--color-amber-dark)">
               {w}
             </Text>
           ))}

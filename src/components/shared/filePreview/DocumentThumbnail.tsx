@@ -1,10 +1,12 @@
 import React from "react";
 import { Box, Center, Loader, Stack, Text } from "@mantine/core";
-import LockIcon from "@mui/icons-material/Lock";
-import { getFileTypeIcon } from "@app/components/shared/filePreview/getFileTypeIcon";
-import { StirlingFileStub } from "@app/types/fileContext";
-import { PrivateContent } from "@app/components/shared/PrivateContent";
-import { detectFileExtension } from "@app/utils/fileUtils";
+import { useTranslation } from "react-i18next";
+import { Icon } from "@editor/ui/Icon";
+import { getFileTypeIcon } from "@editor/components/shared/filePreview/getFileTypeIcon";
+import { StirlingFileStub } from "@editor/types/fileContext";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
+import { detectFileExtension } from "@editor/utils/fileUtils";
+import { usePdfAccess } from "@editor/hooks/usePdfAccess";
 
 export interface DocumentThumbnailProps {
   file: File | StirlingFileStub | null;
@@ -31,6 +33,14 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
   onClick,
   children,
 }) => {
+  const { t } = useTranslation();
+  const access = usePdfAccess(file instanceof Blob ? file : file?.id);
+  const locked =
+    !access &&
+    (isEncrypted ||
+      Boolean(
+        file && "processedFile" in file && file.processedFile?.isEncrypted,
+      ));
   if (!file) return null;
 
   const containerStyle: React.CSSProperties = {
@@ -45,13 +55,15 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
     ...style,
   };
 
-  if (thumbnail && !isEncrypted) {
+  if (thumbnail && !locked) {
     return (
       <Box style={containerStyle} onClick={onClick}>
         <PrivateContent>
           <img
             src={thumbnail}
-            alt={`Preview of ${file.name}`}
+            alt={t("filePreview.previewOf", "Preview of {{name}}", {
+              name: file.name,
+            })}
             className={imgClassName}
             style={
               imgClassName
@@ -75,7 +87,7 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
     );
   }
 
-  if (isEncrypted) {
+  if (locked) {
     return (
       <Box style={containerStyle} onClick={onClick}>
         <div
@@ -91,8 +103,10 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
             borderRadius: "10px",
           }}
         >
-          <LockIcon
-            style={{ fontSize: iconSize, color: "var(--mantine-color-red-6)" }}
+          <Icon
+            name="lock"
+            size={iconSize}
+            style={{ color: "var(--mantine-color-red-6)" }}
           />
           <span
             style={{
@@ -100,13 +114,13 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
               fontWeight: 700,
               letterSpacing: "0.08em",
               textTransform: "uppercase",
-              color: "var(--mantine-color-red-6)",
+              color: "var(--color-red-dark)",
               background: "rgba(220,38,38,0.1)",
               padding: "2px 8px",
               borderRadius: "6px",
             }}
           >
-            Locked
+            {t("filePreview.locked", "Locked")}
           </span>
         </div>
         {children}
@@ -125,7 +139,7 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
         >
           <Loader size="sm" />
           <Text size="xs" c="dimmed">
-            Loading thumbnail...
+            {t("filePreview.loadingThumbnail", "Loading thumbnail...")}
           </Text>
         </Stack>
         {children}
@@ -153,7 +167,7 @@ const DocumentThumbnail: React.FC<DocumentThumbnailProps> = ({
               fontWeight: 700,
               letterSpacing: "0.1em",
               textTransform: "uppercase",
-              color: "var(--text-secondary)",
+              color: "var(--c-text-muted)",
               background: "rgb(var(--border))",
               padding: "3px 10px",
               borderRadius: "6px",

@@ -1,29 +1,20 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import {
-  Box,
-  ScrollArea,
-  Text,
-  Checkbox,
-  Stack,
-  Loader,
-  Tooltip,
-} from "@mantine/core";
-import LayersIcon from "@mui/icons-material/Layers";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import LocalIcon from "@app/components/shared/LocalIcon";
+import { Text, Checkbox, Stack, Loader, Tooltip } from "@mantine/core";
+import { Icon } from "@editor/ui/Icon";
+import { ActionIcon } from "@editor/ui/ActionIcon";
 import { useTranslation } from "react-i18next";
-import { useViewer } from "@app/contexts/ViewerContext";
-import "@app/components/viewer/SidebarBase.css";
-import "@app/components/viewer/LayerSidebar.css";
+import { useViewer } from "@editor/contexts/ViewerContext";
+import { SidebarBase } from "@editor/components/viewer/SidebarBase";
+import "@editor/components/viewer/LayerSidebar.css";
 import {
   readPdfLayers,
   applyOCGVisibilityToPdf,
   collectLeafIds,
-} from "@app/components/viewer/layerUtils";
+} from "@editor/components/viewer/layerUtils";
 
-import type { LayerInfo } from "@app/components/viewer/layerUtils";
+import type { LayerInfo } from "@editor/components/viewer/layerUtils";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 export type { LayerInfo };
 
 interface LayerSidebarProps {
@@ -38,9 +29,8 @@ interface LayerSidebarProps {
   onApplyLayers: (modifiedBlob: Blob) => Promise<void>;
   /** Called when layer detection completes, reporting whether the PDF has layers. */
   onLayersDetected?: (hasLayers: boolean) => void;
+  readOnly?: boolean;
 }
-
-const SIDEBAR_WIDTH = "15rem";
 
 type LoadStatus = "idle" | "loading" | "ready" | "no-layers" | "error";
 
@@ -50,6 +40,7 @@ export function LayerSidebar({
   file,
   documentCacheKey,
   onApplyLayers,
+  readOnly = false,
   onLayersDetected,
 }: LayerSidebarProps) {
   const { t } = useTranslation();
@@ -120,7 +111,9 @@ export function LayerSidebar({
         if (cancelled) return;
         setStatus("error");
         setLoadError(
-          err instanceof Error ? err.message : "Failed to read PDF layers",
+          err instanceof Error
+            ? err.message
+            : t("viewer.layers.readFailed", "Failed to read PDF layers"),
         );
         onLayersDetected?.(false);
       });
@@ -177,12 +170,17 @@ export function LayerSidebar({
     return () => clearTimeout(timer);
   }, [visibility, file, layers, isApplying, onApplyLayers]);
 
-  const toggleLayerVisibility = useCallback((id: string) => {
-    userChangedRef.current = true;
-    setVisibility((prev) => ({ ...prev, [id]: !prev[id] }));
-  }, []);
+  const toggleLayerVisibility = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      userChangedRef.current = true;
+      setVisibility((prev) => ({ ...prev, [id]: !prev[id] }));
+    },
+    [readOnly],
+  );
 
   const showAll = useCallback(() => {
+    if (readOnly) return;
     userChangedRef.current = true;
     setVisibility((prev) => {
       const updated: Record<string, boolean> = {};
@@ -191,9 +189,10 @@ export function LayerSidebar({
       }
       return updated;
     });
-  }, []);
+  }, [readOnly]);
 
   const hideAll = useCallback(() => {
+    if (readOnly) return;
     userChangedRef.current = true;
     setVisibility((prev) => {
       const updated: Record<string, boolean> = {};
@@ -202,7 +201,7 @@ export function LayerSidebar({
       }
       return updated;
     });
-  }, []);
+  }, [readOnly]);
 
   const toggleExpanded = useCallback((id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
@@ -258,23 +257,9 @@ export function LayerSidebar({
               }}
             >
               {isExpanded ? (
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  fill="currentColor"
-                >
-                  <path d="M2 4l4 4 4-4z" />
-                </svg>
+                <Icon name="chevron-down" size={12} strokeWidth={2.5} />
               ) : (
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 12 12"
-                  fill="currentColor"
-                >
-                  <path d="M4 2l4 4-4 4z" />
-                </svg>
+                <Icon name="chevron-right" size={12} strokeWidth={2.5} />
               )}
             </span>
           ) : (
@@ -285,6 +270,7 @@ export function LayerSidebar({
             <Checkbox
               size="xs"
               checked={visibility[layer.id] ?? layer.visible}
+              disabled={readOnly}
               onChange={() => toggleLayerVisibility(layer.id)}
               onClick={(e) => e.stopPropagation()}
               style={{ flexShrink: 0 }}
@@ -292,12 +278,14 @@ export function LayerSidebar({
           )}
 
           <Tooltip
-            label={layer.name}
+            label={<PrivateContent>{layer.name}</PrivateContent>}
             position="left"
             withinPortal
             disabled={layer.name.length < 20}
           >
-            <span className="layer-item__label">{layer.name}</span>
+            <span className={`layer-item__label ${privateContentClassName}`}>
+              {layer.name}
+            </span>
           </Tooltip>
         </div>
 
@@ -318,116 +306,92 @@ export function LayerSidebar({
   const allVisible = leafIds.every((id) => visibility[id] !== false);
   const allHidden = leafIds.every((id) => visibility[id] === false);
 
-  return (
-    <Box
-      className="sidebar-base layer-sidebar"
-      style={{
-        position: "fixed",
-        right: `${rightOffset}rem`,
-        top: 0,
-        bottom: 0,
-        width: SIDEBAR_WIDTH,
-        zIndex: 998,
-      }}
-    >
-      {/* Header */}
-      <div className="sidebar-base__header">
-        <div className="sidebar-base__header-title">
-          <span className="sidebar-base__header-icon">
-            <LayersIcon fontSize="small" />
-          </span>
-          <Text fw={600} size="sm" tt="uppercase" lts={0.5} style={{ flex: 1 }}>
-            Layers
-          </Text>
-          {isApplying && <Loader size="xs" type="dots" />}
-        </div>
-        <div className="layer-sidebar__header-actions">
-          {status === "ready" && leafIds.length > 0 && (
-            <>
-              <ActionIcon
-                variant="tertiary"
-                size="sm"
-                onClick={showAll}
-                disabled={allVisible || isApplying}
-                aria-label={t("viewer.layers.showAll", "Show all layers")}
-                title={t("viewer.layers.showAll", "Show all layers")}
-              >
-                <VisibilityIcon sx={{ fontSize: "1rem" }} />
-              </ActionIcon>
-              <ActionIcon
-                variant="tertiary"
-                size="sm"
-                onClick={hideAll}
-                disabled={allHidden || isApplying}
-                aria-label={t("viewer.layers.hideAll", "Hide all layers")}
-                title={t("viewer.layers.hideAll", "Hide all layers")}
-              >
-                <VisibilityOffIcon sx={{ fontSize: "1rem" }} />
-              </ActionIcon>
-            </>
-          )}
+  const layerHeaderActions = (
+    <>
+      {isApplying && <Loader size="xs" type="dots" />}
+      {status === "ready" && leafIds.length > 0 && (
+        <>
           <ActionIcon
             variant="tertiary"
-            accent="neutral"
             size="sm"
-            onClick={toggleLayerSidebar}
-            aria-label={t("viewer.layers.closeSidebar", "Close layers sidebar")}
-            title={t("viewer.layers.closeSidebar", "Close layers sidebar")}
+            onClick={showAll}
+            disabled={readOnly || allVisible || isApplying}
+            aria-label={t("viewer.layers.showAll", "Show all layers")}
+            title={t("viewer.layers.showAll", "Show all layers")}
           >
-            <LocalIcon icon="close-rounded" width="1.1rem" height="1.1rem" />
+            <Icon name="eye" size={"1rem"} />
           </ActionIcon>
+          <ActionIcon
+            variant="tertiary"
+            size="sm"
+            onClick={hideAll}
+            disabled={readOnly || allHidden || isApplying}
+            aria-label={t("viewer.layers.hideAll", "Hide all layers")}
+            title={t("viewer.layers.hideAll", "Hide all layers")}
+          >
+            <Icon name="eye-off" size={"1rem"} />
+          </ActionIcon>
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <SidebarBase
+      className="layer-sidebar"
+      title={t("viewer.layers.title", "Layers")}
+      icon={<Icon name="layers" size={20} />}
+      rightOffset={`${rightOffset}rem`}
+      visible={visible}
+      onClose={toggleLayerSidebar}
+      closeLabel={t("viewer.layers.closeSidebar", "Close layers sidebar")}
+      headerActions={layerHeaderActions}
+    >
+      {status === "idle" && (
+        <div className="sidebar-base__empty-state">
+          <Text size="sm" c="dimmed" ta="center">
+            {t("viewer.layers.noDocument", "Open a PDF to view its layers.")}
+          </Text>
         </div>
-      </div>
+      )}
 
-      {/* Content */}
-      <ScrollArea style={{ flex: 1 }}>
-        <Box p="sm" className="sidebar-base__content">
-          {status === "idle" && (
-            <div className="sidebar-base__empty-state">
-              <Text size="sm" c="dimmed" ta="center">
-                Open a PDF to view its layers.
-              </Text>
-            </div>
-          )}
+      {status === "loading" && (
+        <Stack
+          gap="md"
+          align="center"
+          c="dimmed"
+          py="xl"
+          className="sidebar-base__loading"
+        >
+          <Loader size="md" type="dots" />
+          <Text size="sm" ta="center">
+            {t("viewer.layers.loading", "Loading layers...")}
+          </Text>
+        </Stack>
+      )}
 
-          {status === "loading" && (
-            <Stack
-              gap="md"
-              align="center"
-              c="dimmed"
-              py="xl"
-              className="sidebar-base__loading"
-            >
-              <Loader size="md" type="dots" />
-              <Text size="sm" ta="center">
-                Loading layers...
-              </Text>
-            </Stack>
-          )}
+      {status === "error" && (
+        <div className="sidebar-base__error">
+          <Text size="sm" c="var(--color-red-dark)" ta="center">
+            {loadError ??
+              t("viewer.layers.loadFailed", "Failed to load layers.")}
+          </Text>
+        </div>
+      )}
 
-          {status === "error" && (
-            <div className="sidebar-base__error">
-              <Text size="sm" c="red" ta="center">
-                {loadError ?? "Failed to load layers."}
-              </Text>
-            </div>
-          )}
+      {status === "no-layers" && (
+        <div className="sidebar-base__empty-state">
+          <Text size="sm" c="dimmed" ta="center">
+            {t("viewer.layers.empty", "This document has no layers.")}
+          </Text>
+        </div>
+      )}
 
-          {status === "no-layers" && (
-            <div className="sidebar-base__empty-state">
-              <Text size="sm" c="dimmed" ta="center">
-                This document has no layers.
-              </Text>
-            </div>
-          )}
-
-          {status === "ready" && layers.length > 0 && (
-            <div className="layer-list">
-              {layers.map((layer) => renderLayer({ ...layer, depth: 0 }))}
-            </div>
-          )}
-        </Box>
-      </ScrollArea>
-    </Box>
+      {status === "ready" && layers.length > 0 && (
+        <div className="layer-list">
+          {layers.map((layer) => renderLayer({ ...layer, depth: 0 }))}
+        </div>
+      )}
+    </SidebarBase>
   );
 }

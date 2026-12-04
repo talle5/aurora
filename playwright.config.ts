@@ -6,10 +6,10 @@ import { defineConfig, devices } from "@playwright/test";
  * The suite is split into two projects:
  *   - `stubbed` - backend-free specs that mock `/api/v1/*` via `page.route()`.
  *                 Safe to run in CI without the Spring Boot server. Lives in
- *                 `tests/e2e/stubbed/**`.
+ *                 `src/editor/core/tests/stubbed/**`.
  *   - `live`    - specs that require a real backend on `localhost:8080`
  *                 (auth, admin mutation, real tool round-trips). Lives in
- *                 `tests/e2e/live/**`.
+ *                 `src/editor/core/tests/live/**`.
  *
  * Run one:
  *   npx playwright test --project=stubbed
@@ -17,13 +17,26 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * @see https://playwright.dev/docs/test-configuration
  */
+/** Shared by every stubbed project so a spec sees one layout on all engines. */
+const STUBBED_VIEWPORT = { width: 1920, height: 1080 };
+
 const chromiumViewport = {
   ...devices["Desktop Chrome"],
-  viewport: { width: 1920, height: 1080 },
+  viewport: STUBBED_VIEWPORT,
 };
 
+// Dedicated dev-server port via V2_PORT so local runs don't collide with a
+// vite already on 5173 from other parallel work. Defaults to 5173.
+const DEV_PORT = process.env.V2_PORT ?? "5173";
+
+// The disk-link suite needs `--mode desktop`: on any other build the file-link
+// seam is the core no-op, nothing reconciles, and every spec in it skips. Its
+// own port so it can run beside a dev server already on DEV_PORT.
+const DESKTOP_PORT = process.env.V2_DESKTOP_PORT ?? "5273";
+const DISK_LINK_SPECS = /disk-link-.*\.spec\.ts/;
+
 export default defineConfig({
-  testDir: "./tests/e2e",
+  testDir: "./src/editor/core/tests",
   testMatch: "**/*.spec.ts",
 
   fullyParallel: true,
@@ -46,7 +59,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
 
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:5173",
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? `http://localhost:${DEV_PORT}`,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "on-first-retry",
@@ -55,11 +68,25 @@ export default defineConfig({
   },
 
   projects: [
-    // Stubbed - no backend required, chromium-only for CI speed
+    // Stubbed - no backend required. The chromium arm of the cross-browser
+    // set below; CI fans all three out, one job per engine.
     {
       name: "stubbed",
-      testDir: "./tests/e2e/stubbed",
+      testDir: "./src/editor/core/tests/stubbed",
+      testIgnore: DISK_LINK_SPECS,
       use: chromiumViewport,
+    },
+
+    // Desktop-mode arm of the stubbed suite. Separate project because it needs
+    // its own server: the seam it exercises is chosen at build time.
+    {
+      name: "stubbed-desktop",
+      testDir: "./src/editor/core/tests/stubbed",
+      testMatch: DISK_LINK_SPECS,
+      use: {
+        ...chromiumViewport,
+        baseURL: `http://localhost:${DESKTOP_PORT}`,
+      },
     },
 
     // Live setup - runs once before the live suite to perform the real
@@ -67,7 +94,7 @@ export default defineConfig({
     // backend. The live project depends on it.
     {
       name: "live-setup",
-      testDir: "./tests/e2e/live-setup",
+      testDir: "./src/editor/core/tests/live-setup",
       testMatch: /.*\.setup\.ts$/,
       use: chromiumViewport,
     },
@@ -75,7 +102,7 @@ export default defineConfig({
     // Live backend - auth + admin-mutation + real-tool smoke
     {
       name: "live",
-      testDir: "./tests/e2e/live",
+      testDir: "./src/editor/core/tests/live",
       use: chromiumViewport,
       dependencies: ["live-setup"],
     },
@@ -86,36 +113,62 @@ export default defineConfig({
     // because the OAuth/SAML callback URLs are registered against 8080.
     {
       name: "enterprise",
-      testDir: "./tests/e2e/enterprise",
+      testDir: "./src/editor/core/tests/enterprise",
       use: {
         ...chromiumViewport,
         baseURL: "http://localhost:8080",
       },
     },
 
-    // Cross-browser coverage for the stubbed suite (opt-in locally)
+    // Cross-browser coverage for the stubbed suite. Same viewport as `stubbed`,
+    // or a layout difference here reads as an engine outage.
     {
       name: "stubbed-firefox",
-      testDir: "./tests/e2e/stubbed",
-      use: { ...devices["Desktop Firefox"] },
+      testDir: "./src/editor/core/tests/stubbed",
+      testIgnore: DISK_LINK_SPECS,
+      use: { ...devices["Desktop Firefox"], viewport: STUBBED_VIEWPORT },
     },
     {
       name: "stubbed-webkit",
-      testDir: "./tests/e2e/stubbed",
-      use: { ...devices["Desktop Safari"] },
+      testDir: "./src/editor/core/tests/stubbed",
+      testIgnore: DISK_LINK_SPECS,
+      // Desktop Safari ships deviceScaleFactor 2; the editor now renders
+      // bitmaps at dpr x zoom, so leaving it would 4x every page raster in
+      // this suite. The HiDPI spec opts into 2x deliberately where it matters.
+      use: {
+        ...devices["Desktop Safari"],
+        viewport: STUBBED_VIEWPORT,
+        deviceScaleFactor: 1,
+      },
     },
   ],
 
-  webServer: {
-    // In CI, serve a pre-built `dist/` via `vite preview` so the heavy tool
-    // pages don't pay vite's on-demand transform cost on first hit (which
-    // blew the 30s navigationTimeout under --workers=3 - see
-    // all-tool-pages-load.spec.ts). Locally, keep `vite` dev for HMR.
-    command: process.env.CI
-      ? "npx vite preview --port 5173 --strictPort"
-      : "npx vite",
-    url: "http://localhost:5173",
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  // PW_DESKTOP picks the desktop-mode server instead of the default one, so a
+  // normal run never pays for a second build it has no project for.
+  webServer:
+    process.env.PW_DESKTOP === "1"
+      ? {
+          command: process.env.CI
+            ? `npx vite preview --outDir dist-desktop --port ${DESKTOP_PORT} --strictPort`
+            : `npx vite --mode desktop --port ${DESKTOP_PORT} --strictPort`,
+          url: `http://localhost:${DESKTOP_PORT}`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+        }
+      : {
+          // In CI, serve a pre-built `dist/` via `vite preview` so the heavy tool
+          // pages don't pay vite's on-demand transform cost on first hit (which
+          // blew the 30s navigationTimeout under --workers=3 - see
+          // all-tool-pages-load.spec.ts). Locally, keep `vite` dev for HMR.
+          command: process.env.CI
+            ? `npx vite preview --port ${DEV_PORT} --strictPort`
+            : `npx vite --mode proprietary --port ${DEV_PORT} --strictPort`,
+          env: {
+            VITE_ACCESSIBILITY_EDITING: "true",
+          },
+          url:
+            process.env.PLAYWRIGHT_BASE_URL ?? `http://localhost:${DEV_PORT}`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+        },
 });

@@ -1,56 +1,46 @@
 import { ReactNode, useEffect } from "react";
-import { ThemeProvider } from "@app/components/shared/ThemeProvider";
-import { FileContextProvider } from "@app/contexts/FileContext";
-import { NavigationProvider } from "@app/contexts/NavigationContext";
-import { ToolRegistryProvider } from "@app/contexts/ToolRegistryProvider";
-import { FilesModalProvider } from "@app/contexts/FilesModalContext";
-import { ToolWorkflowProvider } from "@app/contexts/ToolWorkflowContext";
-import { HotkeyProvider } from "@app/contexts/HotkeyContext";
-import { SidebarProvider } from "@app/contexts/SidebarContext";
-import {
-  PreferencesProvider,
-  usePreferences,
-} from "@app/contexts/PreferencesContext";
-import {
-  AppConfigProvider,
-  AppConfigProviderProps,
-  AppConfigRetryOptions,
-  useAppConfig,
-} from "@app/contexts/AppConfigContext";
-import { WorkbenchBarProvider } from "@app/contexts/WorkbenchBarContext";
-import { ViewerProvider } from "@app/contexts/ViewerContext";
-import { SignatureProvider } from "@app/contexts/SignatureContext";
-import { SigningOverlayProvider } from "@app/contexts/SigningOverlayContext";
-import { AnnotationProvider } from "@app/contexts/AnnotationContext";
-import { TourOrchestrationProvider } from "@app/contexts/TourOrchestrationContext";
-import { AdminTourOrchestrationProvider } from "@app/contexts/AdminTourOrchestrationContext";
-import { PageEditorProvider } from "@app/contexts/PageEditorContext";
-import { BannerProvider } from "@app/contexts/BannerContext";
-import ErrorBoundary from "@app/components/shared/ErrorBoundary";
-import { useScarfTracking } from "@app/hooks/useScarfTracking";
-import { useAppInitialization } from "@app/hooks/useAppInitialization";
-import { useLogoAssets } from "@app/hooks/useLogoAssets";
-import AppConfigLoader from "@app/components/shared/AppConfigLoader";
-import { UpdateStartupPopup } from "@app/components/shared/UpdateStartupPopup";
-import { RedactionProvider } from "@app/contexts/RedactionContext";
-import { FormFillProvider } from "@app/tools/formFill/FormFillContext";
-import { FolderFileContextProvider } from "@app/contexts/FolderFileContext";
-import { FolderProvider } from "@app/contexts/FolderContext";
-
-// Component to initialize scarf tracking (must be inside AppConfigProvider)
-function ScarfTrackingInitializer() {
-  useScarfTracking();
-  return null;
-}
+import { FileContextProvider } from "@editor/contexts/FileContext";
+import { NavigationProvider } from "@editor/contexts/NavigationContext";
+import { FilesModalProvider } from "@editor/contexts/FilesModalContext";
+import { ToolWorkflowProvider } from "@editor/contexts/ToolWorkflowContext";
+import { DamagedFileRepairProvider } from "@editor/contexts/DamagedFileRepairContext";
+import { HotkeyProvider } from "@editor/contexts/HotkeyContext";
+import { SidebarProvider } from "@editor/contexts/SidebarContext";
+import { usePreferences } from "@editor/contexts/PreferencesContext";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { WorkbenchBarProvider } from "@editor/contexts/WorkbenchBarContext";
+import { ViewerProvider } from "@editor/contexts/ViewerContext";
+import { SignatureProvider } from "@editor/contexts/SignatureContext";
+import { SigningOverlayProvider } from "@editor/contexts/SigningOverlayContext";
+import { AnnotationProvider } from "@editor/contexts/AnnotationContext";
+import { TourOrchestrationProvider } from "@editor/contexts/TourOrchestrationContext";
+import { AdminTourOrchestrationProvider } from "@editor/contexts/AdminTourOrchestrationContext";
+import { BannerProvider } from "@editor/contexts/BannerContext";
+import ErrorBoundary from "@editor/components/shared/ErrorBoundary";
+import { useAppInitialization } from "@editor/hooks/useAppInitialization";
+import { useLogoAssets } from "@editor/hooks/useLogoAssets";
+import { useManifestUrl } from "@editor/hooks/useManifestUrl";
+import AppConfigLoader from "@editor/components/shared/AppConfigLoader";
+import { UpdateStartupPopup } from "@editor/components/shared/UpdateStartupPopup";
+import { RedactionProvider } from "@editor/contexts/RedactionContext";
+import { FormFillProvider } from "@editor/tools/formFill/FormFillContext";
+import { FolderProvider } from "@editor/contexts/FolderContext";
+import { WorkbenchSessionPersistence } from "@editor/components/session/WorkbenchSessionPersistence";
+import { retireLegacyFolderWorker } from "@editor/services/retireLegacyFolderWorker";
+import type { UserPreferences } from "@editor/services/preferencesService";
 
 // Component to run app-level initialization (must be inside AppProviders for context access)
 function AppInitializer() {
   useAppInitialization();
+  useEffect(() => {
+    void retireLegacyFolderWorker();
+  }, []);
   return null;
 }
 
 function BrandingAssetManager() {
-  const { favicon, logo192, manifestHref } = useLogoAssets();
+  const { favicon, logo192 } = useLogoAssets();
+  const { manifestHref } = useManifestUrl();
 
   useEffect(() => {
     if (typeof document === "undefined") {
@@ -73,109 +63,96 @@ function BrandingAssetManager() {
   return null;
 }
 
-// Avoid requirement to have props which are required in app providers anyway
-type AppConfigProviderOverrides = Omit<
-  AppConfigProviderProps,
-  "children" | "retryOptions"
->;
-
 export interface AppProvidersProps {
   children: ReactNode;
-  appConfigRetryOptions?: AppConfigRetryOptions;
-  appConfigProviderProps?: Partial<AppConfigProviderOverrides>;
 }
 
 // Component to sync server defaults to preferences when AppConfig loads
 function ServerDefaultsSync() {
-  const { config } = useAppConfig();
+  const { config, configFromServer } = useAppConfig();
   const { updateServerDefaults } = usePreferences();
 
   useEffect(() => {
-    if (config) {
-      const serverDefaults = {
+    // A stand-in (401 default, auth-page fallback, desktop startup config)
+    // must not count as the server's answer. Installing it marks defaults as
+    // loaded and the launch then locks in "tools".
+    if (config && configFromServer) {
+      // Only known values. An absent or unexpected field must not clobber the
+      // hardcoded default via an explicit `undefined` in the merge.
+      const serverDefaults: Partial<UserPreferences> = {
         hideUnavailableTools: config.defaultHideUnavailableTools ?? false,
         hideUnavailableConversions:
           config.defaultHideUnavailableConversions ?? false,
       };
+      if (
+        config.defaultToolPanelMode === "sidebar" ||
+        config.defaultToolPanelMode === "fullscreen"
+      ) {
+        serverDefaults.defaultToolPanelMode = config.defaultToolPanelMode;
+      }
+      if (
+        config.defaultStartupView === "tools" ||
+        config.defaultStartupView === "read" ||
+        config.defaultStartupView === "automate"
+      ) {
+        serverDefaults.defaultStartupView = config.defaultStartupView;
+      }
       updateServerDefaults(serverDefaults);
     }
-  }, [config, updateServerDefaults]);
+  }, [config, configFromServer, updateServerDefaults]);
 
   return null;
 }
 
-/**
- * Core application providers
- * Contains all providers needed for the core
- */
-export function AppProviders({
-  children,
-  appConfigRetryOptions,
-  appConfigProviderProps,
-}: AppProvidersProps) {
+/** The editor's own providers. Expects PlatformProviders above it. */
+export function AppProviders({ children }: AppProvidersProps) {
   return (
-    <PreferencesProvider>
-      <ThemeProvider>
-        <ErrorBoundary>
-          <BannerProvider>
-            <AppConfigProvider
-              retryOptions={appConfigRetryOptions}
-              {...appConfigProviderProps}
-            >
-              <ScarfTrackingInitializer />
-              <AppConfigLoader />
-              <ServerDefaultsSync />
-              {/* Auto-popup on startup when a newer Stirling-PDF release is available.
-                  No-ops inside Tauri — the desktop popup handles that flow. */}
-              <UpdateStartupPopup />
-              <FileContextProvider
-                enableUrlSync={true}
-                enablePersistence={true}
-              >
-                <FolderProvider>
-                  <AppInitializer />
-                  <BrandingAssetManager />
-                  <ToolRegistryProvider>
-                    <NavigationProvider>
-                      <FilesModalProvider>
-                        <ToolWorkflowProvider>
-                          <HotkeyProvider>
-                            <SidebarProvider>
-                              <ViewerProvider>
-                                <PageEditorProvider>
-                                  <SignatureProvider>
-                                    <SigningOverlayProvider>
-                                      <RedactionProvider>
-                                        <FormFillProvider>
-                                          <AnnotationProvider>
-                                            <WorkbenchBarProvider>
-                                              <TourOrchestrationProvider>
-                                                <AdminTourOrchestrationProvider>
-                                                  <FolderFileContextProvider>
-                                                    {children}
-                                                  </FolderFileContextProvider>
-                                                </AdminTourOrchestrationProvider>
-                                              </TourOrchestrationProvider>
-                                            </WorkbenchBarProvider>
-                                          </AnnotationProvider>
-                                        </FormFillProvider>
-                                      </RedactionProvider>
-                                    </SigningOverlayProvider>
-                                  </SignatureProvider>
-                                </PageEditorProvider>
-                              </ViewerProvider>
-                            </SidebarProvider>
-                          </HotkeyProvider>
-                        </ToolWorkflowProvider>
-                      </FilesModalProvider>
-                    </NavigationProvider>
-                  </ToolRegistryProvider>
-                </FolderProvider>
-              </FileContextProvider>
-            </AppConfigProvider>
-          </BannerProvider>
-        </ErrorBoundary>
-      </ThemeProvider>
-    </PreferencesProvider>
+    <ErrorBoundary>
+      <BannerProvider>
+        <AppConfigLoader />
+        <ServerDefaultsSync />
+        {/* Auto-popup on startup when a newer Stirling-PDF release is available.
+              No-ops inside Tauri — the desktop popup handles that flow. */}
+        <UpdateStartupPopup />
+        <FileContextProvider enableUrlSync={true} enablePersistence={true}>
+          <FolderProvider>
+            <AppInitializer />
+            <BrandingAssetManager />
+            <NavigationProvider>
+              <FilesModalProvider>
+                <ToolWorkflowProvider>
+                  <HotkeyProvider>
+                    <SidebarProvider>
+                      <ViewerProvider>
+                        <SignatureProvider>
+                          <SigningOverlayProvider>
+                            <RedactionProvider>
+                              <FormFillProvider>
+                                <AnnotationProvider>
+                                  <WorkbenchBarProvider>
+                                    <TourOrchestrationProvider>
+                                      <AdminTourOrchestrationProvider>
+                                        <WorkbenchSessionPersistence />
+                                        <DamagedFileRepairProvider>
+                                          {children}
+                                        </DamagedFileRepairProvider>
+                                      </AdminTourOrchestrationProvider>
+                                    </TourOrchestrationProvider>
+                                  </WorkbenchBarProvider>
+                                </AnnotationProvider>
+                              </FormFillProvider>
+                            </RedactionProvider>
+                          </SigningOverlayProvider>
+                        </SignatureProvider>
+                      </ViewerProvider>
+                    </SidebarProvider>
+                  </HotkeyProvider>
+                </ToolWorkflowProvider>
+              </FilesModalProvider>
+            </NavigationProvider>
+          </FolderProvider>
+        </FileContextProvider>
+      </BannerProvider>
+    </ErrorBoundary>
   );
 }

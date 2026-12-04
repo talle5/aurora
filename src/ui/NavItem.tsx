@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import "@app/ui/NavItem.css";
+import "@editor/ui/NavItem.css";
 
 export type NavItemAccent = "blue" | "purple" | "green" | "amber" | "red";
 
@@ -52,6 +52,7 @@ export function NavItem({
         .join(" ")}
       data-accent={accent}
       aria-current={isActive ? "page" : undefined}
+      aria-label={label}
     >
       {icon && (
         <span className="sui-navitem__icon" aria-hidden>

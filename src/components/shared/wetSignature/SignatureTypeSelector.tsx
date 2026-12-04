@@ -1,4 +1,4 @@
-import { SegmentedControl } from "@app/ui/SegmentedControl";
+import { SegmentedControl } from "@editor/ui/SegmentedControl";
 import { useTranslation } from "react-i18next";
 
 export type SignatureType = "draw" | "upload" | "type";
@@ -19,7 +19,7 @@ export const SignatureTypeSelector: React.FC<SignatureTypeSelectorProps> = ({
   return (
     <SegmentedControl
       value={value}
-      onChange={(val) => onChange(val as SignatureType)}
+      onChange={(val) => onChange(val)}
       options={[
         {
           value: "draw",

@@ -1,8 +1,10 @@
 import { Stack, Text } from "@mantine/core";
-import { Button } from "@app/ui/Button";
+import { Button } from "@editor/ui/Button";
 import { useTranslation } from "react-i18next";
-import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
-import type { FileState } from "@app/types/file";
+import { Icon } from "@editor/ui/Icon";
+import type { FileState } from "@editor/types/file";
+import { formatFileSize } from "@editor/utils/fileUtils";
+import { privateContentClassName } from "@editor/components/shared/privateContentClassName";
 
 interface SelectDocumentStepProps {
   selectedFiles: FileState[];
@@ -47,16 +49,23 @@ export const SelectDocumentStep: React.FC<SelectDocumentStepProps> = ({
                 backgroundColor: "var(--mantine-color-default-hover)",
               }}
             >
-              <PictureAsPdfIcon
-                sx={{ fontSize: 32, color: "var(--mantine-color-red-6)" }}
+              <Icon
+                name="file-pdf"
+                size={32}
+                style={{ color: "var(--mantine-color-red-6)" }}
               />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <Text size="sm" fw={600} truncate>
+                <Text
+                  size="sm"
+                  fw={600}
+                  truncate
+                  className={privateContentClassName}
+                >
                   {selectedFile?.name}
                 </Text>
                 {selectedFile?.size && (
                   <Text size="xs" c="dimmed">
-                    {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                    {formatFileSize(selectedFile.size)}
                   </Text>
                 )}
               </div>

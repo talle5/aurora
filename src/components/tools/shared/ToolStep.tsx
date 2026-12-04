@@ -1,16 +1,16 @@
 import React, { createContext, useContext, useMemo } from "react";
 import { Text, Stack, Flex, Divider } from "@mantine/core";
-import LocalIcon from "@app/components/shared/LocalIcon";
-import { Tooltip } from "@app/components/shared/Tooltip";
-import { TooltipTip } from "@app/types/tips";
+import { Icon } from "@editor/ui/Icon";
+import { Tooltip } from "@editor/components/shared/Tooltip";
+import { TooltipTip } from "@editor/types/tips";
 import {
   createFilesToolStep,
   FilesToolStepProps,
-} from "@app/components/tools/shared/FilesToolStep";
+} from "@editor/components/tools/shared/FilesToolStep";
 import {
   createReviewToolStep,
   ReviewToolStepProps,
-} from "@app/components/tools/shared/ReviewToolStep";
+} from "@editor/components/tools/shared/ReviewToolStep";
 
 interface ToolStepContextType {
   visibleStepCount: number;
@@ -60,10 +60,9 @@ const renderTooltipTitle = (
           <Text fw={400} size="sm">
             {title}
           </Text>
-          <LocalIcon
-            icon="info-outline-rounded"
-            width="1.25rem"
-            height="1.25rem"
+          <Icon
+            name="info"
+            size="1.25rem"
             style={{ color: "var(--icon-files-color)" }}
           />
         </Flex>
@@ -109,9 +108,8 @@ const ToolStep = ({
       <div
         style={{
           padding: "0.5rem",
-          opacity: isCollapsed ? 0.8 : 1,
           color: isCollapsed ? "var(--mantine-color-dimmed)" : "inherit",
-          transition: "opacity 0.2s ease, color 0.2s ease",
+          transition: "color 0.2s ease",
         }}
       >
         {/* Chevron icon to collapse/expand the step */}
@@ -134,20 +132,18 @@ const ToolStep = ({
           </Flex>
 
           {isCollapsed ? (
-            <LocalIcon
-              icon="chevron-right-rounded"
-              width="1.2rem"
-              height="1.2rem"
+            <Icon
+              name="chevron-right"
+              size="1.2rem"
               style={{
                 color: "var(--mantine-color-dimmed)",
                 opacity: onCollapsedClick ? 1 : 0.5,
               }}
             />
           ) : (
-            <LocalIcon
-              icon="expand-more-rounded"
-              width="1.2rem"
-              height="1.2rem"
+            <Icon
+              name="chevron-down"
+              size="1.2rem"
               style={{
                 color: "var(--mantine-color-dimmed)",
                 opacity: onCollapsedClick ? 1 : 0.5,
@@ -168,7 +164,11 @@ const ToolStep = ({
         )}
       </div>
       <Divider
-        style={{ color: "#E2E8F0", marginLeft: "1rem", marginRight: "-0.5rem" }}
+        style={{
+          color: "var(--c-border)",
+          marginLeft: "1rem",
+          marginRight: "-0.5rem",
+        }}
       />
     </div>
   );
@@ -261,6 +261,6 @@ export function ToolStepProvider({
   );
 }
 
-export type { FilesToolStepProps } from "@app/components/tools/shared/FilesToolStep";
-export type { ReviewToolStepProps } from "@app/components/tools/shared/ReviewToolStep";
+export type { FilesToolStepProps } from "@editor/components/tools/shared/FilesToolStep";
+export type { ReviewToolStepProps } from "@editor/components/tools/shared/ReviewToolStep";
 export default ToolStep;

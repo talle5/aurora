@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import "@app/ui/Banner.css";
+import { useTranslation } from "react-i18next";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import "@editor/ui/Banner.css";
 
 export type BannerTone = "info" | "success" | "warning" | "danger" | "neutral";
 
@@ -27,6 +28,7 @@ export function Banner({
   className,
   children,
 }: BannerProps) {
+  const { t } = useTranslation();
   return (
     <div
       role="status"
@@ -53,7 +55,7 @@ export function Banner({
           shape="circle"
           className="sui-banner__close"
           onClick={onDismiss}
-          aria-label="Dismiss"
+          aria-label={t("common.dismiss", "Dismiss")}
         >
           <span aria-hidden>×</span>
         </ActionIcon>

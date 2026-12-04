@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 import type { Connect, PluginOption } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
+import { iconSvgr } from "./scripts/icons/svgrOptions.mts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -135,9 +136,11 @@ export default defineConfig(async ({ mode, command }) => {
     resolve: {
       alias: {
         "@app": path.resolve(__dirname, "src"),
+        "@editor": path.resolve(__dirname, "src"),
       },
     },
     plugins: [
+      iconSvgr(),
       react(),
       ...(runSubpath ? [subpathBareRedirectPlugin(runSubpath)] : []),
       // Set ANALYZE=true to emit dist/stats.html (treemap) alongside the
@@ -160,11 +163,6 @@ export default defineConfig(async ({ mode, command }) => {
             dest: "pdfium",
           },
           {
-            // Copy jscanify vendor files to dist
-            src: "public/vendor/jscanify/*",
-            dest: "vendor/jscanify",
-          },
-          {
             // pdfjs-dist CMap data for CJK / non-latin glyph mapping. Required
             // when rendering PDFs inside workers where the default DOM fetch paths
             // aren't available.
@@ -178,15 +176,14 @@ export default defineConfig(async ({ mode, command }) => {
             dest: "pdfjs/standard_fonts",
           },
           {
-            src: "src/assets/brand/classic-logo/*",
-            dest: "classic-logo",
-          },
-          {
             src: "src/assets/brand/modern-logo/*",
             dest: "modern-logo",
           },
           ...wasmCopyTargets,
-        ],
+        ].filter((target) => {
+          const checkPath = target.src.replace(/\/\*$/, "");
+          return existsSync(path.resolve(__dirname, checkPath));
+        }),
       }),
       prerenderOgPlugin(),
     ],

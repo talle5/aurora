@@ -5,59 +5,80 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { useFileHandler } from "@app/hooks/useFileHandler";
-import { useFileActions } from "@app/contexts/FileContext";
-import { useFileContext } from "@app/contexts/file/fileHooks";
+import { useTranslation } from "react-i18next";
+import { useFileHandler } from "@editor/hooks/useFileHandler";
+import { useFileActions } from "@editor/contexts/FileContext";
+import { useFileContext } from "@editor/contexts/file/fileHooks";
 import {
   useNavigationActions,
   useNavigationState,
-} from "@app/contexts/NavigationContext";
-import { StirlingFileStub } from "@app/types/fileContext";
-import type { FileId } from "@app/types/file";
-import { fileStorage } from "@app/services/fileStorage";
-import { alert } from "@app/components/toast";
+} from "@editor/contexts/NavigationContext";
+import { StirlingFileStub } from "@editor/types/fileContext";
+import type { FileId } from "@editor/types/file";
+import { fileStorage } from "@editor/services/fileStorage";
+import { importShareBundle } from "@editor/services/shareBundleImportService";
+import apiClient from "@editor/services/apiClient";
 import {
   extractLatestFilesFromBundle,
-  getShareBundleEntryRootId,
   isZipBundle,
   loadShareBundleEntries,
   parseContentDispositionFilename,
-} from "@app/services/shareBundleUtils";
+  readResponseHeader,
+} from "@editor/services/shareBundleUtils";
+
+type CustomFileHandler = (
+  files: File[],
+  insertAfterPage?: number,
+) => void | Promise<void>;
+
+interface FilesModalOptions {
+  insertAfterPage?: number;
+  customHandler?: CustomFileHandler;
+  maxSelectable?: number | null;
+  supportedFormats?: string[];
+}
 
 interface FilesModalContextType {
   isFilesModalOpen: boolean;
-  openFilesModal: (options?: {
-    insertAfterPage?: number;
-    customHandler?: (files: File[], insertAfterPage?: number) => void;
-    maxSelectable?: number | null;
-  }) => void;
+  openFilesModal: (options?: FilesModalOptions) => void;
   closeFilesModal: () => void;
   maxSelectable: number | null;
-  onFileUpload: (files: File[]) => void;
-  onRecentFileSelect: (stirlingFileStubs: StirlingFileStub[]) => void;
+  /** A caller's format restriction takes precedence over the currently selected tool. */
+  supportedFormats?: string[];
+  /** Closes the picker before ingestion; rejects on import failure. */
+  onFileUpload: (files: File[]) => Promise<void>;
+  /** Imports readable selections before rejecting with unavailable filenames; leaves modal state unchanged. */
+  onRecentFileSelect: (
+    stirlingFileStubs: StirlingFileStub[],
+    uploads?: File[],
+  ) => Promise<void>;
+  /** Reads inputs in selection order without changing the workspace; rejects if any file is unavailable. */
+  loadFiles: (stubs: StirlingFileStub[]) => Promise<File[]>;
   onModalClose?: () => void;
   setOnModalClose: (callback: () => void) => void;
 }
 
-const FilesModalContext = createContext<FilesModalContextType | null>(null);
+export const FilesModalContext = createContext<FilesModalContextType | null>(
+  null,
+);
 
 export const FilesModalProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { t } = useTranslation();
   const { addFiles } = useFileHandler();
   const { actions } = useFileActions();
   const fileCtx = useFileContext();
   const { actions: navActions } = useNavigationActions();
-  const { workbench: currentWorkbench, selectedTool } = useNavigationState();
-  const isMultiTool =
-    currentWorkbench === "pageEditor" && selectedTool === "multiTool";
+  const { workbench: currentWorkbench } = useNavigationState();
+  // The page editor lays out every open file, so an added file belongs there.
+  const staysOnAdd = currentWorkbench === "pageEditor";
   const [isFilesModalOpen, setIsFilesModalOpen] = useState(false);
   const [onModalClose, setOnModalClose] = useState<(() => void) | undefined>();
   const [insertAfterPage, setInsertAfterPage] = useState<number | undefined>();
-  const [customHandler, setCustomHandler] = useState<
-    ((files: File[], insertAfterPage?: number) => void) | undefined
-  >();
+  const [customHandler, setCustomHandler] = useState<CustomFileHandler>();
   const [maxSelectable, setMaxSelectable] = useState<number | null>(null);
+  const [supportedFormats, setSupportedFormats] = useState<string[]>();
 
   const importBundleToWorkbench = useCallback(
     async (
@@ -75,75 +96,29 @@ export const FilesModalProvider: React.FC<{ children: React.ReactNode }> = ({
         ? await loadShareBundleEntries(blob)
         : null;
       if (bundle) {
-        const { manifest, rootOrder, sortedEntries, files } = bundle;
-
-        const stirlingFiles = await actions.addFilesWithOptions(files, {
-          selectFiles: false,
-          autoUnzip: false,
-          skipAutoUnzip: false,
-          allowDuplicates: true,
-        });
-
-        const idMap = new Map<string, FileId>();
-        for (let i = 0; i < stirlingFiles.length; i += 1) {
-          idMap.set(
-            sortedEntries[i].logicalId,
-            stirlingFiles[i].fileId as FileId,
-          );
-        }
-
-        const rootIdMap = new Map<string, FileId>();
-        for (const rootLogicalId of rootOrder) {
-          const mappedId = idMap.get(rootLogicalId);
-          if (mappedId) {
-            rootIdMap.set(rootLogicalId, mappedId);
-          }
-        }
-
         const remoteUpdatedAt = remoteStorageUpdatedAt ?? Date.now();
-        for (const entry of sortedEntries) {
-          const newId = idMap.get(entry.logicalId);
-          if (!newId) continue;
-          const parentId = entry.parentLogicalId
-            ? idMap.get(entry.parentLogicalId)
-            : undefined;
-          const rootId =
-            rootIdMap.get(getShareBundleEntryRootId(manifest, entry)) ||
-            idMap.get(manifest.rootLogicalId) ||
-            newId;
-          const updates = {
-            versionNumber: entry.versionNumber,
-            originalFileId: rootId,
-            parentFileId: parentId,
-            toolHistory: entry.toolHistory,
-            isLeaf: entry.isLeaf,
+        const currentFiles = await importShareBundle(
+          bundle,
+          {
+            addFiles: (files) =>
+              actions.addFilesWithOptions(files, {
+                selectFiles: false,
+                autoUnzip: false,
+                skipAutoUnzip: false,
+                allowDuplicates: true,
+              }),
+            updateStub: actions.updateStirlingFileStub,
+          },
+          {
             remoteStorageId,
             remoteStorageUpdatedAt: remoteUpdatedAt,
             remoteOwnerUsername,
             remoteOwnedByCurrentUser,
             remoteSharedViaLink,
             remoteShareToken,
-          };
-          actions.updateStirlingFileStub(newId, updates);
-          await fileStorage.updateFileMetadata(newId, updates);
-        }
-
-        const selectedIds: FileId[] = [];
-        for (const rootId of rootOrder) {
-          const rootEntries = sortedEntries.filter(
-            (entry) => getShareBundleEntryRootId(manifest, entry) === rootId,
-          );
-          const latestEntry = rootEntries[rootEntries.length - 1];
-          if (!latestEntry) {
-            continue;
-          }
-          const latestId = idMap.get(latestEntry.logicalId);
-          if (latestId) {
-            selectedIds.push(latestId);
-          }
-        }
-
-        return selectedIds;
+          },
+        );
+        return currentFiles.map(({ file }) => file.fileId);
       }
 
       const file = new File([blob], filename, {
@@ -174,143 +149,167 @@ export const FilesModalProvider: React.FC<{ children: React.ReactNode }> = ({
     [actions, fileStorage],
   );
 
-  const openFilesModal = useCallback(
-    (options?: {
-      insertAfterPage?: number;
-      customHandler?: (files: File[], insertAfterPage?: number) => void;
-      maxSelectable?: number | null;
-    }) => {
-      setInsertAfterPage(options?.insertAfterPage);
-      setCustomHandler(() => options?.customHandler);
-      setMaxSelectable(options?.maxSelectable ?? null);
-      setIsFilesModalOpen(true);
-    },
-    [],
-  );
+  const downloadRemoteFile = useCallback(async (stub: StirlingFileStub) => {
+    const path = stub.remoteShareToken
+      ? `/api/v1/storage/share-links/${stub.remoteShareToken}`
+      : stub.remoteStorageId && stub.id.startsWith("server-")
+        ? `/api/v1/storage/files/${stub.remoteStorageId}/download`
+        : null;
+    if (!path) return null;
+    const response = await apiClient.get(path, {
+      responseType: "blob",
+      suppressErrorToast: true,
+      skipAuthRedirect: true,
+    });
+    const contentType = readResponseHeader(response.headers, "content-type");
+    const disposition = readResponseHeader(
+      response.headers,
+      "content-disposition",
+    );
+    const filename = parseContentDispositionFilename(disposition) || stub.name;
+    const blob = response.data as Blob;
+    const contentTypeValue = contentType || blob.type;
+    return { blob, filename, contentType: contentTypeValue };
+  }, []);
+
+  const openFilesModal = useCallback((options?: FilesModalOptions) => {
+    setInsertAfterPage(options?.insertAfterPage);
+    setCustomHandler(() => options?.customHandler);
+    setMaxSelectable(options?.maxSelectable ?? null);
+    setSupportedFormats(options?.supportedFormats);
+    setIsFilesModalOpen(true);
+  }, []);
 
   const closeFilesModal = useCallback(() => {
     setIsFilesModalOpen(false);
-    setInsertAfterPage(undefined); // Clear insertion position
-    setCustomHandler(undefined); // Clear custom handler
+    setInsertAfterPage(undefined);
+    setCustomHandler(undefined);
     onModalClose?.();
   }, [onModalClose]);
 
-  const handleFileUpload = useCallback(
-    async (files: File[]) => {
-      if (customHandler) {
-        // Use custom handler for special cases (like page insertion) — no auto-navigation
-        customHandler(files, insertAfterPage);
-      } else {
-        // 1) Add via standard flow (auto-selects new files)
-        await addFiles(files);
-        // 2) Merge all requested file IDs (covers already-present files too)
-        const ids = files
-          .map((f) => fileCtx.findFileId(f) as FileId | undefined)
-          .filter((id): id is FileId => Boolean(id));
-        if (ids.length > 0) {
-          const currentSelected = fileCtx.selectors
-            .getSelectedStirlingFileStubs()
-            .map((s) => s.id);
-          const nextSelection = Array.from(
-            new Set([...currentSelected, ...ids]),
+  const loadFiles = useCallback(
+    async (stirlingFileStubs: StirlingFileStub[]) => {
+      const loadedFiles: File[] = [];
+      for (const stub of stirlingFileStubs) {
+        const remote = await downloadRemoteFile(stub);
+        if (remote) {
+          loadedFiles.push(
+            ...(await extractLatestFilesFromBundle(
+              remote.blob,
+              remote.filename,
+              remote.contentType,
+            )),
           );
-          actions.setSelectedFiles(nextSelection);
-        }
-        // Stay in multi-tool; otherwise single file → viewer, multiple → active files
-        if (!isMultiTool) {
-          navActions.setWorkbench(files.length === 1 ? "viewer" : "fileEditor");
+        } else {
+          const file = await fileStorage.getStirlingFile(stub.id);
+          if (!file) throw new Error(`${stub.name} is no longer available.`);
+          loadedFiles.push(file);
         }
       }
-      closeFilesModal();
+      return loadedFiles;
     },
-    [
-      addFiles,
-      closeFilesModal,
-      insertAfterPage,
-      customHandler,
-      actions,
-      fileCtx,
-      navActions,
-      isMultiTool,
-    ],
+    [downloadRemoteFile],
   );
 
   const handleRecentFileSelect = useCallback(
-    async (stirlingFileStubs: StirlingFileStub[]) => {
-      const serverOnlyStubs = stirlingFileStubs.filter(
-        (stub) => stub.remoteStorageId && stub.id.startsWith("server-"),
-      );
-      const sharedLinkStubs = stirlingFileStubs.filter(
-        (stub) => stub.remoteShareToken,
-      );
-      const localStubs = stirlingFileStubs.filter(
-        (stub) =>
-          !serverOnlyStubs.includes(stub) && !sharedLinkStubs.includes(stub),
-      );
-
+    async (stirlingFileStubs: StirlingFileStub[], uploads: File[] = []) => {
+      const failedNames: string[] = [];
+      const reportUnavailable = () => {
+        if (failedNames.length)
+          throw new Error(
+            t("filePicker.filesUnavailable", "Could not add: {{names}}", {
+              names: failedNames.join(", "),
+            }),
+          );
+      };
       if (customHandler) {
-        try {
-          const loadedFiles: File[] = [];
-          for (const stub of localStubs) {
-            const stirlingFile = await fileStorage.getStirlingFile(stub.id);
-            if (stirlingFile) {
-              loadedFiles.push(stirlingFile);
-            }
+        const loadedFiles: File[] = [];
+        for (const stub of stirlingFileStubs) {
+          try {
+            loadedFiles.push(...(await loadFiles([stub])));
+          } catch (cause) {
+            console.error("Could not load selected file", stub.name, cause);
+            failedNames.push(stub.name);
           }
-          if (loadedFiles.length > 0) {
-            customHandler(loadedFiles, insertAfterPage);
-          }
-        } catch (error) {
-          console.error("Failed to load files for custom handler:", error);
-          alert({
-            alertType: "error",
-            title: "Unable to download one or more server files.",
-            expandable: false,
-            durationMs: 3500,
-          });
         }
-        closeFilesModal();
+        const files = [...loadedFiles, ...uploads];
+        if (files.length) await customHandler(files, insertAfterPage);
+        reportUnavailable();
         return;
       }
+      const uploadedFiles = uploads.length > 0 ? await addFiles(uploads) : [];
 
-      const selectedFromServer: FileId[] = [];
-      if (actions.addStirlingFileStubs) {
-        await actions.addStirlingFileStubs(localStubs, { selectFiles: false });
-        // Union newly picked files with the current selection so tools like
-        // Compare that depend on multi-file selection don't lose existing
-        // selections when the user picks an additional file from the modal.
-        const requestedIds = localStubs.map((s) => s.id);
-        const currentSelected = fileCtx.selectors
-          .getSelectedStirlingFileStubs()
-          .map((s) => s.id);
-        const nextSelection = Array.from(
-          new Set([...currentSelected, ...requestedIds, ...selectedFromServer]),
-        );
-        actions.setSelectedFiles(nextSelection);
-      } else {
-        console.error("addStirlingFileStubs action not available");
+      const localStubs: StirlingFileStub[] = [];
+      const requestedIds: FileId[] = [];
+      for (const stub of stirlingFileStubs) {
+        try {
+          const remote = await downloadRemoteFile(stub);
+          if (!remote) {
+            localStubs.push(stub);
+            continue;
+          }
+          const importedIds = await importBundleToWorkbench(
+            remote.blob,
+            remote.filename,
+            remote.contentType,
+            stub.remoteStorageId,
+            stub.remoteStorageUpdatedAt,
+            stub.remoteOwnerUsername,
+            stub.remoteOwnedByCurrentUser,
+            stub.remoteShareToken ? true : stub.remoteSharedViaLink,
+            stub.remoteShareToken,
+          );
+          requestedIds.push(...importedIds);
+        } catch (cause) {
+          console.error("Could not import selected file", stub.name, cause);
+          failedNames.push(stub.name);
+        }
       }
 
-      // Stay in multi-tool; otherwise single file → viewer, multiple → active files
-      if (!isMultiTool) {
-        const totalAdded = stirlingFileStubs.length;
+      if (localStubs.length) {
+        const admitted = await actions.addStirlingFileStubs(localStubs, {
+          selectFiles: false,
+        });
+        requestedIds.push(...admitted.map((file) => file.fileId));
+      }
+      // Adding an input must preserve a tool's existing selection.
+      const uploadedIds = uploadedFiles.map((file) => file.fileId);
+      const currentSelected = fileCtx.selectors
+        .getSelectedStirlingFileStubs()
+        .map((s) => s.id);
+      actions.setSelectedFiles(
+        Array.from(
+          new Set([...currentSelected, ...requestedIds, ...uploadedIds]),
+        ),
+      );
+
+      const totalAdded = requestedIds.length + uploadedIds.length;
+      if (!staysOnAdd && totalAdded > 0) {
         navActions.setWorkbench(totalAdded === 1 ? "viewer" : "fileEditor");
       }
-
-      closeFilesModal();
+      reportUnavailable();
     },
     [
-      actions.addStirlingFileStubs,
+      addFiles,
+      loadFiles,
       actions,
-      closeFilesModal,
       customHandler,
       insertAfterPage,
       fileCtx,
-      extractLatestFilesFromBundle,
+      downloadRemoteFile,
       importBundleToWorkbench,
       navActions,
-      isMultiTool,
+      staysOnAdd,
+      t,
     ],
+  );
+
+  const handleFileUpload = useCallback(
+    (files: File[]) => {
+      closeFilesModal();
+      return handleRecentFileSelect([], files);
+    },
+    [closeFilesModal, handleRecentFileSelect],
   );
 
   const setModalCloseCallback = useCallback((callback: () => void) => {
@@ -324,9 +323,11 @@ export const FilesModalProvider: React.FC<{ children: React.ReactNode }> = ({
       closeFilesModal,
       onFileUpload: handleFileUpload,
       onRecentFileSelect: handleRecentFileSelect,
+      loadFiles,
       onModalClose,
       setOnModalClose: setModalCloseCallback,
       maxSelectable,
+      supportedFormats,
     }),
     [
       isFilesModalOpen,
@@ -334,9 +335,11 @@ export const FilesModalProvider: React.FC<{ children: React.ReactNode }> = ({
       closeFilesModal,
       handleFileUpload,
       handleRecentFileSelect,
+      loadFiles,
       onModalClose,
       setModalCloseCallback,
       maxSelectable,
+      supportedFormats,
     ],
   );
 

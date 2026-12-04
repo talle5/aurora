@@ -1,12 +1,13 @@
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { useToast } from "@app/components/toast/ToastContext";
-import { ToastInstance, ToastLocation } from "@app/components/toast/types";
-import { LocalIcon } from "@app/components/shared/LocalIcon";
-import { ActionIcon } from "@app/ui/ActionIcon";
-import { Button } from "@app/ui/Button";
-import "@app/components/toast/ToastRenderer.css";
+import { useToast } from "@editor/components/toast/ToastContext";
+import { ToastInstance, ToastLocation } from "@editor/components/toast/types";
+import { ActionIcon } from "@editor/ui/ActionIcon";
+import { Button } from "@editor/ui/Button";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
+import "@editor/components/toast/ToastRenderer.css";
 
+import { Icon, type IconName } from "@editor/ui/Icon";
 const locationToClass: Record<ToastLocation, string> = {
   "top-left": "toast-container--top-left",
   "top-right": "toast-container--top-right",
@@ -27,14 +28,14 @@ function getActionButtonClass(t: ToastInstance): string {
   return `toast-action-button toast-action-button--${t.alertType}`;
 }
 
-function getDefaultIconName(t: ToastInstance): string {
+function getDefaultIconName(t: ToastInstance): IconName {
   switch (t.alertType) {
     case "success":
-      return "check-circle-rounded";
+      return "circle-check";
     case "error":
-      return "cancel";
+      return "circle-x";
     case "warning":
-      return "warning";
+      return "triangle-alert";
     case "neutral":
     default:
       return "info";
@@ -81,18 +82,16 @@ export default function ToastRenderer() {
                 <div className="toast-header">
                   {/* Icon */}
                   <div className="toast-icon">
-                    {t.icon ?? (
-                      <LocalIcon
-                        icon={getDefaultIconName(t)}
-                        width={20}
-                        height={20}
-                      />
-                    )}
+                    {t.icon ?? <Icon name={getDefaultIconName(t)} size={20} />}
                   </div>
 
                   {/* Title + count badge */}
                   <div className="toast-title-container">
-                    <span>{t.title}</span>
+                    <span>
+                      <PrivateContent enabled={Boolean(t.privateTitle)}>
+                        {t.title}
+                      </PrivateContent>
+                    </span>
                     {typeof t.count === "number" && t.count > 1 && (
                       <span className="toast-count-badge">{t.count}</span>
                     )}
@@ -115,7 +114,7 @@ export default function ToastRenderer() {
                         }}
                         className={`toast-button toast-expand-button ${t.isExpanded ? "toast-expand-button--expanded" : ""}`}
                       >
-                        <LocalIcon icon="expand-more-rounded" />
+                        <Icon name="chevron-down" size="1em" />
                       </ActionIcon>
                     )}
                     <ActionIcon
@@ -140,7 +139,11 @@ export default function ToastRenderer() {
 
                 {/* Body content - only show when expanded */}
                 {(t.isExpanded || !t.expandable) && (
-                  <div className="toast-body">{t.body}</div>
+                  <div className="toast-body">
+                    <PrivateContent enabled={Boolean(t.privateBody)}>
+                      {t.body}
+                    </PrivateContent>
+                  </div>
                 )}
 
                 {/* Button - always show when present, positioned below body */}

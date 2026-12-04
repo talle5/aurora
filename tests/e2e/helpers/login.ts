@@ -34,15 +34,8 @@ export async function skipOnboarding(page: Page): Promise<void> {
   });
 }
 
-/**
- * Shared login helper for Stirling-PDF E2E tests.
- * Logs in with the given credentials and waits for the dashboard to load.
- *
- * Default credentials are `admin / adminadmin` — set by the live-setup
- * bootstrap spec, which performs the real first-login password change from
- * the backend's default `admin / stirling` (min 8 chars per
- * FirstLoginSlide validation).
- */
+/** The live suite's admin: the bootstrap spec sets this password on setup's
+ *  account card, replacing the backend's default admin/stirling. */
 export const DEFAULT_TEST_USERNAME = "admin";
 export const DEFAULT_TEST_PASSWORD = "adminadmin";
 
@@ -66,8 +59,8 @@ export async function login(
   // Click Sign In (the submit button inside the auth form)
   await page.locator('button[type="submit"]').click();
 
-  // Wait for redirect to home
-  await page.waitForURL("/", { timeout: 15000 });
+  // "/" routes by role; a signed-in user lands on the editor or the processor.
+  await page.waitForURL(/\/(editor|processor)/, { timeout: 15000 });
 }
 
 /**

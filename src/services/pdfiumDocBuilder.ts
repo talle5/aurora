@@ -12,8 +12,8 @@ import {
   getPdfiumModule,
   writeUtf16,
   saveRawDocument,
-} from "@app/services/pdfiumService";
-import { embedBitmapImageOnPage } from "@app/utils/pdfiumBitmapUtils";
+} from "@editor/services/pdfiumService";
+import { embedBitmapImageOnPage } from "@editor/utils/pdfiumBitmapUtils";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 
 // ---------------------------------------------------------------------------
@@ -76,7 +76,8 @@ export class PdfiumFont {
    */
   widthOfTextAtSize(text: string, fontSize: number): number {
     const ctx = this._getCtx();
-    ctx.font = `${fontSize}px "${this._cssFontFamily()}"`;
+    // Unquoted: quoting the list makes one unknown family, measured in a fallback font.
+    ctx.font = `${fontSize}px ${this._cssFontFamily()}`;
     return ctx.measureText(text).width;
   }
 

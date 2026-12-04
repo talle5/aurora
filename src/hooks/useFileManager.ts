@@ -1,9 +1,13 @@
 import { useState, useCallback } from "react";
-import { useIndexedDB } from "@app/contexts/IndexedDBContext";
-import { fileStorage } from "@app/services/fileStorage";
-import { StirlingFileStub, StirlingFile } from "@app/types/fileContext";
-import { FileId } from "@app/types/fileContext";
-import { useAppConfig } from "@app/contexts/AppConfigContext";
+import { useIndexedDB } from "@editor/contexts/IndexedDBContext";
+import { fileStorage } from "@editor/services/fileStorage";
+import { pruneMissingRecentFiles } from "@editor/services/pruneMissingRecentFiles";
+import { StirlingFileStub, StirlingFile } from "@editor/types/fileContext";
+import { FileId } from "@editor/types/fileContext";
+import apiClient from "@editor/services/apiClient";
+import { useAppConfig } from "@editor/contexts/AppConfigContext";
+import { useAuth } from "@editor/auth/UseSession";
+import { useDiskLinkReconcile } from "@editor/hooks/useDiskLinkReconcile";
 
 interface StoredFileResponse {
   id: number;
@@ -34,6 +38,11 @@ export const useFileManager = () => {
   const [loading, setLoading] = useState(false);
   const indexedDB = useIndexedDB();
   const { config } = useAppConfig();
+  const { isAnonymous } = useAuth();
+
+  // Refs inside, so loadRecentFiles isn't recreated on every workbench change -
+  // its consumers re-run it on identity change, which would loop.
+  const { openFileIdsRef, onOpenFilesDetached } = useDiskLinkReconcile();
 
   const normalizeServerFileName = useCallback(
     (fileName: string | undefined | null): string => {
@@ -104,7 +113,13 @@ export const useFileManager = () => {
       }
 
       // Load only leaf files metadata (processed files that haven't been used as input for other tools)
-      const stirlingFileStubs = await fileStorage.getLeafStirlingFileStubs();
+      const storedStubs = await fileStorage.getLeafStirlingFileStubs();
+      // A file deleted outside the app must not be offered here, so reconcile
+      // before the list is built.
+      const stirlingFileStubs = await pruneMissingRecentFiles(storedStubs, {
+        openFileIds: new Set(openFileIdsRef.current),
+        onOpenFilesDetached,
+      });
       const remoteIdSet = new Set(
         stirlingFileStubs
           .map((stub) => stub.remoteStorageId)
@@ -112,11 +127,19 @@ export const useFileManager = () => {
       );
       let combinedStubs = stirlingFileStubs;
 
-      const shouldFetchServerFiles = config?.storageEnabled === true;
+      // Guests have no server storage; the request would only 401.
+      const shouldFetchServerFiles =
+        config?.storageEnabled === true && !isAnonymous;
 
       if (shouldFetchServerFiles) {
         try {
-          const response = {} as any
+          const response = await apiClient.get<StoredFileResponse[]>(
+            "/api/v1/storage/files",
+            {
+              suppressErrorToast: true,
+              skipAuthRedirect: true,
+            },
+          );
           const serverFiles = Array.isArray(response.data) ? response.data : [];
           const serverStubs: StirlingFileStub[] = [];
           const serverMap = new Map<number, StoredFileResponse>();
@@ -240,7 +263,12 @@ export const useFileManager = () => {
 
         if (config?.storageShareLinksEnabled === true) {
           try {
-            const sharedResponse = {} as any;
+            const sharedResponse = await apiClient.get<
+              AccessedShareLinkResponse[]
+            >("/api/v1/storage/share-links/accessed", {
+              suppressErrorToast: true,
+              skipAuthRedirect: true,
+            });
             const sharedLinks = Array.isArray(sharedResponse.data)
               ? sharedResponse.data
               : [];
@@ -356,7 +384,10 @@ export const useFileManager = () => {
     config?.enableLogin,
     config?.storageEnabled,
     config?.storageShareLinksEnabled,
+    isAnonymous,
     normalizeServerFileName,
+    openFileIdsRef,
+    onOpenFilesDetached,
   ]);
 
   const handleRemoveFile = useCallback(
@@ -377,6 +408,18 @@ export const useFileManager = () => {
       // Optimistic update — remove from UI immediately, delete IDB in background
       setFiles(files.filter((_, i) => i !== index));
       onRemovedFromWorkbench?.(file.id);
+      // Superseded versions go with it (see orphanedAncestorIds); best-effort,
+      // because failing to tidy history must not fail the delete itself.
+      void fileStorage
+        .orphanedAncestorIds([file.id])
+        .then((orphans) =>
+          orphans.length > 0
+            ? fileStorage.deleteMultipleStirlingFiles(orphans)
+            : undefined,
+        )
+        .catch((error) =>
+          console.warn("Failed to remove superseded versions:", error),
+        );
       indexedDB.deleteFile(file.id).catch((error) => {
         console.error("Failed to remove file from IndexedDB:", error);
         // Restore consistency — file is still in IDB so refresh brings it back

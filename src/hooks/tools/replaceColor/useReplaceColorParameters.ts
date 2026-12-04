@@ -1,8 +1,8 @@
-import { BaseParameters } from "@app/types/parameters";
+import { BaseParameters } from "@editor/types/parameters";
 import {
   useBaseParameters,
   BaseParametersHook,
-} from "@app/hooks/tools/shared/useBaseParameters";
+} from "@editor/hooks/tools/shared/useBaseParameters";
 
 export interface ReplaceColorParameters extends BaseParameters {
   replaceAndInvertOption:
@@ -29,13 +29,19 @@ export const defaultParameters: ReplaceColorParameters = {
 export type ReplaceColorParametersHook =
   BaseParametersHook<ReplaceColorParameters>;
 
+/** Whether these parameters are complete enough to run. Shared by the tool's settings
+ * hook and its operationConfig, so the editor and the pipeline builder agree. */
+export function validateReplaceColorParameters(
+  _params: ReplaceColorParameters,
+): boolean {
+  // All parameters are always valid as they have defaults
+  return true;
+}
+
 export const useReplaceColorParameters = (): ReplaceColorParametersHook => {
   return useBaseParameters({
     defaultParameters,
     endpointName: "replace-invert-pdf",
-    validateFn: () => {
-      // All parameters are always valid as they have defaults
-      return true;
-    },
+    validateFn: validateReplaceColorParameters,
   });
 };

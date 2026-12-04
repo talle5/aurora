@@ -1,9 +1,13 @@
-import { test, expect } from "@app/tests/helpers/stub-test-base";
-import { openSettings } from "@app/tests/helpers/ui-helpers";
+import { test, expect } from "@editor/tests/helpers/stub-test-base";
+import {
+  openSettings,
+  expandSettingsGroups,
+  revealInPicker,
+} from "@editor/tests/helpers/ui-helpers";
 
 test.describe("2. Main Dashboard / Home Page", () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/editor");
   });
 
   test.describe("2.1 Dashboard Layout and Tool Categories", () => {
@@ -17,31 +21,38 @@ test.describe("2. Main Dashboard / Home Page", () => {
         page.locator('[data-testid="config-button"]').first(),
       ).toBeVisible();
 
+      // Tool search lives in the global super search bar, always mounted.
       await expect(page.getByPlaceholder(/search/i).first()).toBeVisible();
 
+      // Both wings are fixed open, so they are on screen with nothing to press.
       await expect(
-        page.getByRole("button", { name: /fullscreen|sidebar/i }).first(),
+        page.locator('[data-sidebar="file-sidebar"]').first(),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-sidebar="tool-panel"]').first(),
       ).toBeVisible();
 
       const categories = [
-        /Recommended/,
-        /Signing/,
-        /Document Security/,
-        /Verification/,
-        /Document Review/,
-        /Page Formatting/,
-        /Extraction/,
-        /Removal/,
-        /Automation/,
-        /General/,
-        /Advanced Formatting/,
-        /Developer Tools/,
+        "Recommended",
+        "Signing",
+        "Document Security",
+        "Verification",
+        "Document Review",
+        "Page Formatting",
+        "Extraction",
+        "Removal",
+        "Automation",
+        "General",
+        "Advanced Formatting",
+        "Developer Tools",
       ];
 
       for (const category of categories) {
-        await expect(page.getByText(category).first()).toBeVisible({
-          timeout: 10000,
-        });
+        const header = await revealInPicker(
+          page,
+          page.getByText(category, { exact: true }).first(),
+        );
+        await expect(header).toBeVisible({ timeout: 10000 });
       }
     });
   });
@@ -72,8 +83,9 @@ test.describe("2. Main Dashboard / Home Page", () => {
 
       await expect(page).toHaveURL(/\/merge/, { timeout: 10000 });
 
-      await page.goto("/");
+      await page.goto("/editor");
 
+      // Tool search lives in the global super search bar, always mounted.
       await expect(page.getByPlaceholder(/search/i).first()).toBeVisible();
     });
   });
@@ -100,7 +112,8 @@ test.describe("2. Main Dashboard / Home Page", () => {
       await expect(page.getByText("Survey")).toHaveCount(0);
 
       await openSettings(page);
-      const legalNav = page.locator('[data-tour="admin-legal-nav"]').first();
+      await expandSettingsGroups(page);
+      const legalNav = page.locator('[data-tour="admin-about-nav"]').first();
       await expect(legalNav).toBeVisible({ timeout: 10000 });
       await legalNav.click();
 

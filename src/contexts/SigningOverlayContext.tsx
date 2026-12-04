@@ -2,12 +2,14 @@ import React, { createContext, useContext, useMemo, useState } from "react";
 import type {
   SignaturePreview,
   SignatureOverlayAPI,
-} from "@app/components/viewer/viewerTypes";
+} from "@editor/components/viewer/viewerTypes";
 
-/** Signing document + signature-overlay props the Shared Signing sidebar tool feeds to the main Workbench Viewer. */
+/** Document and signature placement state shared by the signing workspace viewer and its controls. */
 export interface SigningOverlay {
   file: File | null;
   signaturePreviews?: SignaturePreview[];
+  /** Submitted marks rendered separately from editable previews and excluded from submission. */
+  readOnlySignaturePreviews?: SignaturePreview[];
   signaturePreviewsReadOnly?: boolean;
   signaturePlacementMode?: boolean;
   signaturePlacementData?: string;

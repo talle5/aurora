@@ -7,7 +7,7 @@ import {
   UnlockPdfFormsParameters,
   defaultParameters,
 } from "@app/hooks/tools/unlockPdfForms/useUnlockPdfFormsParameters";
-import { defineCustomTool } from "@app/tools/shared/toolOperationTypes";
+import { defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
 const customProcessor = createCustomProcessor<UnlockPdfFormsParameters>(

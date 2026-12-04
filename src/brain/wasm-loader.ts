@@ -1,9 +1,20 @@
 // src/wasm-loader.ts
 import { BASE_PATH } from "@app/constants/app";
 
+interface GoRuntimeInstance {
+  importObject: WebAssembly.Imports;
+  run(instance: WebAssembly.Instance): Promise<void>;
+}
+
+type GoRuntimeConstructor = new () => GoRuntimeInstance;
+
+function getGoConstructor(): GoRuntimeConstructor | undefined {
+  return (globalThis as unknown as { Go?: GoRuntimeConstructor }).Go;
+}
+
 function loadScript(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    if ((globalThis as any).Go) {
+    if (getGoConstructor()) {
       resolve();
       return;
     }
@@ -20,7 +31,7 @@ function loadScript(url: string): Promise<void> {
 
 async function instantiateWasm(
   url: string,
-  importObject: Record<string, any>
+  importObject: WebAssembly.Imports
 ): Promise<WebAssembly.WebAssemblyInstantiatedSource> {
   if (typeof WebAssembly.instantiateStreaming === "function") {
     try {
@@ -49,15 +60,16 @@ export async function initWasmModule(wasmFileName: string): Promise<void> {
   const wasmExecUrl = `${wasmBaseUrl}/wasm_exec.js`;
   const wasmUrl = `${wasmBaseUrl}/${wasmFileName}`;
 
-  if (!(globalThis as any).Go) {
+  if (!getGoConstructor()) {
     await loadScript(wasmExecUrl);
   }
 
-  if (!(globalThis as any).Go) {
+  const GoCtor = getGoConstructor();
+  if (!GoCtor) {
     throw new Error("Failed to load Go WASM execution environment from wasm_exec.js");
   }
 
-  const go = new (globalThis as any).Go();
+  const go = new GoCtor();
   const { instance } = await instantiateWasm(wasmUrl, go.importObject);
 
   // Executa o Go em background (não bloqueia)
@@ -68,8 +80,9 @@ export async function initWasmModule(wasmFileName: string): Promise<void> {
  * Auxiliar para aguardar uma função global injetada pelo Go ficar pronta.
  */
 export async function waitForGlobalFunction(fnName: string, retries = 50, delay = 10): Promise<void> {
+  const globals = globalThis as unknown as Record<string, unknown>;
   for (let i = 0; i < retries; i++) {
-    if (typeof (globalThis as any)[fnName] === "function") {
+    if (typeof globals[fnName] === "function") {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, delay));

@@ -1,9 +1,10 @@
 import { Divider, Group, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import type { SignatureValidationSignature } from "@app/types/validateSignature";
-import SignatureStatusBadge from "@app/components/tools/validateSignature/reportView/SignatureStatusBadge";
-import FieldBlock from "@app/components/tools/validateSignature/reportView/FieldBlock";
-import "@app/components/tools/validateSignature/reportView/styles.css";
+import type { SignatureValidationSignature } from "@editor/types/validateSignature";
+import SignatureStatusBadge from "@editor/components/tools/validateSignature/reportView/SignatureStatusBadge";
+import FieldBlock from "@editor/components/tools/validateSignature/reportView/FieldBlock";
+import "@editor/components/tools/validateSignature/reportView/styles.css";
+import { PrivateContent } from "@editor/components/shared/PrivateContent";
 
 const formatDate = (value?: string | null) => {
   if (!value) return "-";
@@ -25,7 +26,7 @@ const SignatureSection = ({
   const signatureFields = [
     FieldBlock(
       t("validateSignature.signer", "Signer"),
-      signature.signerName || "-",
+      <PrivateContent>{signature.signerName || "-"}</PrivateContent>,
     ),
     FieldBlock(
       t("validateSignature.date", "Date"),
@@ -33,26 +34,26 @@ const SignatureSection = ({
     ),
     FieldBlock(
       t("validateSignature.reason", "Reason"),
-      signature.reason || "-",
+      <PrivateContent>{signature.reason || "-"}</PrivateContent>,
     ),
     FieldBlock(
       t("validateSignature.location", "Location"),
-      signature.location || "-",
+      <PrivateContent>{signature.location || "-"}</PrivateContent>,
     ),
   ];
 
   const certificateFields = [
     FieldBlock(
       t("validateSignature.cert.issuer", "Issuer"),
-      signature.issuerDN || "-",
+      <PrivateContent>{signature.issuerDN || "-"}</PrivateContent>,
     ),
     FieldBlock(
       t("validateSignature.cert.subject", "Subject"),
-      signature.subjectDN || "-",
+      <PrivateContent>{signature.subjectDN || "-"}</PrivateContent>,
     ),
     FieldBlock(
       t("validateSignature.cert.serialNumber", "Serial Number"),
-      signature.serialNumber || "-",
+      <PrivateContent>{signature.serialNumber || "-"}</PrivateContent>,
     ),
     FieldBlock(
       t("validateSignature.cert.validFrom", "Valid From"),
@@ -96,7 +97,7 @@ const SignatureSection = ({
           <SignatureStatusBadge signature={signature} />
         </Group>
         {signature.errorMessage && (
-          <Text c="red" size="sm">
+          <Text c="var(--color-red-dark)" size="sm">
             {signature.errorMessage}
           </Text>
         )}
