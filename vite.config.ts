@@ -1,78 +1,13 @@
 import react from "@vitejs/plugin-react-swc";
-import { compression, defineAlgorithm } from "vite-plugin-compression2";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { constants, brotliCompress, gzip } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { defineConfig, loadEnv } from "vite";
 import type { Connect, PluginOption } from "vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 
-const gzipPromise = promisify(gzip);
-const brotliPromise = promisify(brotliCompress);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function compressStaticCopyPlugin(): PluginOption {
-  return {
-    name: "compress-static-copy",
-    apply: "build" as const,
-    async closeBundle() {
-      const distDir = path.resolve(__dirname, "dist");
-      const targets = ["pdfium", "vendor", "pdfjs", "wasm"];
-
-      const excludedExtensions = [
-        ".gz",
-        ".br",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".woff",
-        ".woff2",
-      ];
-
-      async function walkAndCompress(dirOrFile: string) {
-        let stat;
-        try {
-          stat = await fs.stat(dirOrFile);
-        } catch {
-          return;
-        }
-
-        if (stat.isFile()) {
-          const ext = path.extname(dirOrFile).toLowerCase();
-          if (stat.size >= 1024 && !excludedExtensions.includes(ext)) {
-            const content = await fs.readFile(dirOrFile);
-
-            // Gzip (level 9)
-            const gzipped = await gzipPromise(content, { level: 9 });
-            await fs.writeFile(`${dirOrFile}.gz`, gzipped);
-
-            // Brotli (quality 11)
-            const brotlied = await brotliPromise(content, {
-              params: {
-                [constants.BROTLI_PARAM_QUALITY]: 11,
-              },
-            });
-            await fs.writeFile(`${dirOrFile}.br`, brotlied);
-          }
-        } else if (stat.isDirectory()) {
-          const files = await fs.readdir(dirOrFile);
-          for (const file of files) {
-            await walkAndCompress(path.join(dirOrFile, file));
-          }
-        }
-      }
-
-      for (const target of targets) {
-        await walkAndCompress(path.join(distDir, target));
-      }
-    },
-  };
-}
 
 // Bake per-route Open Graph / Twitter Card tags into static HTML at build time.
 //
@@ -205,22 +140,6 @@ export default defineConfig(async ({ mode, command }) => {
     plugins: [
       react(),
       ...(runSubpath ? [subpathBareRedirectPlugin(runSubpath)] : []),
-      ...(isVercel
-        ? []
-        : [
-            compression({
-              threshold: 1024,
-              exclude: [/\.(png|jpg|jpeg|gif|webp|woff|woff2)$/],
-              algorithms: [
-                defineAlgorithm("gzip", { level: 9 }),
-                defineAlgorithm("brotliCompress", {
-                  params: {
-                    [constants.BROTLI_PARAM_QUALITY]: 11,
-                  },
-                }),
-              ],
-            }),
-          ]),
       // Set ANALYZE=true to emit dist/stats.html (treemap) alongside the
       // build; rollup-plugin-visualizer is ESM-only so we import dynamically.
       ...(process.env.ANALYZE === "true"
@@ -269,7 +188,6 @@ export default defineConfig(async ({ mode, command }) => {
           ...wasmCopyTargets,
         ],
       }),
-      ...(isVercel ? [] : [compressStaticCopyPlugin()]),
       prerenderOgPlugin(),
     ],
     server: {
