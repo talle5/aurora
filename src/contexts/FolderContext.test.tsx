@@ -11,7 +11,7 @@ import {
   FolderId,
   FolderRecord,
 } from "@editor/types/folder";
-import { expectConsole } from "@editor/tests/failOnConsole";
+import { expectConsole } from "@tests/failOnConsole";
 
 /**
  * Regression test for the sync-banner 4xx gating fix in commit c38b646c5.

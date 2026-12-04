@@ -204,7 +204,7 @@ describe("changeMetadata mappers", () => {
   test("falls back to the default for an unrecognised trapped value", () => {
     const params = changeMetadataFromApiParams({
       trapped: "Bogus",
-    } as unknown as Parameters<typeof changeMetadataFromApiParams>[0]);
+    });
     expect(params.trapped).toBe(defaultParameters.trapped);
   });
 

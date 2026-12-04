@@ -85,16 +85,12 @@ export default defineConfig({
   },
   ignorePatterns: [
     "dist",
-    "dist-portal",
     "node_modules",
+    "pdfcpu-wasm",
     "playwright-report",
-    "storybook-static",
-    "test-results",
-    "dist",
     "public",
-    "src-tauri",
-    "playwright-report",
     "test-results",
+    "tests/e2e",
   ],
   rules: {
     "constructor-super": "error",
@@ -239,15 +235,17 @@ export default defineConfig({
       globals: modernGlobals,
     },
     {
-      // Node globals for build scripts, config files, and Storybook config.
+      // Node globals for build scripts and config files.
       files: [
         "scripts/**/*.{js,ts,mjs,mts}",
         "*.config.{js,ts,mjs}",
-        ".storybook/*.{js,ts,mjs,mts,tsx}",
       ],
       globals: modernGlobals,
       env: {
         node: true,
+      },
+      rules: {
+        "no-restricted-imports": "off",
       },
     },
     {
@@ -347,12 +345,11 @@ export default defineConfig({
       // rules. Comes after the scoped bans above so it wins for these files;
       // desktop/cloud keep theirs.
       files: [
-        "src/editor/core/ui/**/*.{js,mjs,jsx,ts,tsx}",
-        "**/*.stories.{js,mjs,jsx,ts,tsx}",
+        "src/ui/**/*.{js,mjs,jsx,ts,tsx}",
         "**/*.test.{js,mjs,jsx,ts,tsx}",
-        "src/editor/core/components/shared/FileSelectorPicker.tsx",
-        "src/editor/core/components/filesPage/FileManagerView.tsx",
-        "src/editor/core/pages/HomePage.tsx",
+        "src/components/shared/FileSelectorPicker.tsx",
+        "src/components/filesPage/FileManagerView.tsx",
+        "src/pages/HomePage.tsx",
       ],
       excludeFiles: [DESKTOP_SOURCE, CLOUD_SOURCE],
       rules: {
@@ -385,9 +382,7 @@ export default defineConfig({
       // A provider stack nests one context per level in dependency order, so its
       // depth counts providers rather than measuring how hard the tree is to read.
       files: [
-        "src/editor/core/components/AppProviders.tsx",
-        "src/processor/proprietary/PortalProviders.tsx",
-        ".storybook/preview.tsx",
+        "src/components/AppProviders.tsx",
       ],
       rules: {
         "react/jsx-max-depth": "off",

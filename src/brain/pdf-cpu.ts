@@ -1,10 +1,10 @@
 import type { CustomProcessorResult } from "@app/hooks/tools/shared/useToolOperation";
-import { loadPdfCpu, PdfEngine } from "./wasm";
+import { loadPdfCpu, PdfEngine } from "@app/brain/wasm";
 
 let engine: PdfEngine | null = null;
 
 type Methods = {
-  [K in keyof PdfEngine]: PdfEngine[K] extends (...args: any[]) => any ? K : never;
+  [K in keyof PdfEngine]: PdfEngine[K] extends (...args: never[]) => unknown ? K : never;
 }[keyof PdfEngine];
 
 export async function invoke(
@@ -15,7 +15,7 @@ export async function invoke(
   const data = await Promise.all(files.map(async (f) => new Uint8Array(await f.arrayBuffer())));
   engine ??= await loadPdfCpu();
 
-  const targetFunction = (engine as any)[method];
+  const targetFunction = engine[method];
   if (typeof targetFunction !== "function") {
     throw new TypeError(`Método "${method}" não existe no engine (verifique se foi registrado no Go)`);
   }

@@ -6,4 +6,4 @@ export const DOCS_PATH = "/docs";
  * manifest and the view live in core, so no edition has to resolve another
  * tree to render them.
  */
-export const HAS_DOCS = true;
+export const HAS_DOCS = false;

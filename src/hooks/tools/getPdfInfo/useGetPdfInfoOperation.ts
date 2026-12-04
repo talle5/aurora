@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFileContext } from "@app/contexts/file/fileHooks";
 import { ToolOperationHook } from "@app/hooks/tools/shared/useToolOperation";
@@ -143,7 +143,7 @@ export const useGetPdfInfoOperation = (): GetPdfInfoOperationHook => {
       resetResults: () =>{},
       clearError,
       cancelOperation,
-      undoOperation: () => ({} as any),
+      undoOperation: async () => {},
       results,
     }),
     [
