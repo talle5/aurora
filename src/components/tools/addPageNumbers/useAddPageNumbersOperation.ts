@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import {
   useToolOperation,
-  defineSingleFileTool,
+  defineCustomTool,
 } from "@editor/hooks/tools/shared/useToolOperation";
 import {
   objectToFormData,
@@ -14,12 +14,11 @@ import {
   defaultParameters,
   validateAddPageNumbersParameters,
 } from "@editor/components/tools/addPageNumbers/useAddPageNumbersParameters";
+import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
 const ENDPOINT = "/api/v1/misc/add-page-numbers" satisfies ToolEndpoint;
 type AddPageNumbersApiParams = ToolApiParams[typeof ENDPOINT];
 
-// The UI labels fonts capitalized while the backend model uses lowercase; these
-// maps translate between them so both mappers type-check without casting.
 const FONT_TYPE_TO_API = {
   Times: "times",
   Helvetica: "helvetica",
@@ -37,9 +36,6 @@ const FONT_TYPE_FROM_API = {
   AddPageNumbersParameters["fontType"]
 >;
 
-// Convert the tool's UI parameters into the add-page-numbers request body. The
-// return type is the generated backend model, so a spec change that renames or
-// drops a field breaks the build here.
 export const addPageNumbersToApiParams = (
   parameters: AddPageNumbersParameters,
 ): AddPageNumbersApiParams => ({
@@ -53,8 +49,6 @@ export const addPageNumbersToApiParams = (
   zeroPad: parameters.zeroPad,
 });
 
-// Reconstruct the tool's UI parameters from an add-page-numbers request body,
-// so a stored or AI-authored step can be re-rendered in the settings UI.
 export const addPageNumbersFromApiParams = (
   apiParams: AddPageNumbersApiParams,
 ): Partial<AddPageNumbersParameters> => ({
@@ -74,13 +68,18 @@ export const buildAddPageNumbersFormData = (
 ): FormData =>
   objectToFormData(addPageNumbersToApiParams(parameters), { fileInput: file });
 
-export const addPageNumbersOperationConfig = defineSingleFileTool({
+const customProcessor = createCustomProcessor<AddPageNumbersParameters>(
+  "addPageNumbers",
+  "numbered_output.pdf",
+);
+
+export const addPageNumbersOperationConfig = defineCustomTool({
+  customProcessor,
   validateParams: validateAddPageNumbersParameters,
-  buildFormData: buildAddPageNumbersFormData,
   toApiParams: addPageNumbersToApiParams,
   fromApiParams: addPageNumbersFromApiParams,
   operationType: "addPageNumbers",
-  endpoint: ENDPOINT,
+  filePrefix: "numbered_",
   defaultParameters,
 });
 

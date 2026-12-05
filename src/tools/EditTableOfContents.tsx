@@ -12,7 +12,7 @@ import { useEditTableOfContentsParameters } from "@editor/hooks/tools/editTableO
 import { useEditTableOfContentsOperation } from "@editor/hooks/tools/editTableOfContents/useEditTableOfContentsOperation";
 import { BaseToolProps, ToolComponent } from "@editor/types/tool";
 import { useBaseTool } from "@editor/hooks/tools/shared/useBaseTool";
-import apiClient from "@editor/services/apiClient";
+import { invoke } from "@app/brain/pdf-cpu";
 import {
   BookmarkPayload,
   BookmarkNode,
@@ -29,15 +29,12 @@ import { useFileSelection } from "@editor/contexts/FileContext";
 import { isStirlingFile } from "@editor/types/fileContext";
 
 const extractBookmarks = async (file: File): Promise<BookmarkPayload[]> => {
-  const formData = new FormData();
-  formData.append("file", file);
-
-  const response = await apiClient.post(
-    "/api/v1/general/extract-bookmarks",
-    formData,
-  );
-
-  return response.data as BookmarkPayload[];
+  const [jsonBytes] = await invoke("extractBookmarks", [file]);
+  if (!jsonBytes) {
+    return [];
+  }
+  const text = new TextDecoder("utf-8").decode(jsonBytes);
+  return JSON.parse(text) as BookmarkPayload[];
 };
 
 const useStableCallback = <T extends (...args: never[]) => unknown>(

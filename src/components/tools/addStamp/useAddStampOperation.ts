@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import {
   useToolOperation,
-  defineSingleFileTool,
+  defineCustomTool,
 } from "@editor/hooks/tools/shared/useToolOperation";
 import {
   objectToFormData,
@@ -14,12 +14,11 @@ import {
   defaultParameters,
   validateAddStampParameters,
 } from "@editor/components/tools/addStamp/useAddStampParameters";
+import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
 const ENDPOINT = "/api/v1/misc/add-stamp" satisfies ToolEndpoint;
 type AddStampApiParams = ToolApiParams[typeof ENDPOINT];
 
-// Convert the tool's UI parameters into the add-stamp request body. The stamp
-// image itself is a File and is passed via the `files` argument, not here.
 export const addStampToApiParams = (
   parameters: AddStampParameters,
 ): AddStampApiParams => {
@@ -31,7 +30,6 @@ export const addStampToApiParams = (
     position: parameters.position,
     fontSize: parameters.fontSize,
     rotation: parameters.rotation,
-    // The UI stores opacity as a 0-100 percentage; the backend expects 0.0-1.0.
     opacity: parameters.opacity / 100,
     overrideX: parameters.overrideX,
     overrideY: parameters.overrideY,
@@ -48,9 +46,6 @@ export const addStampToApiParams = (
   return apiParams;
 };
 
-// Reconstruct the tool's UI parameters from an add-stamp request body, so a
-// stored or AI-authored step can be re-rendered in the settings UI. The stamp
-// image File cannot be recovered from the request model.
 export const addStampFromApiParams = (
   apiParams: AddStampApiParams,
 ): Partial<AddStampParameters> => {
@@ -88,13 +83,40 @@ export const buildAddStampFormData = (
       : { fileInput: file },
   );
 
-export const addStampOperationConfig = defineSingleFileTool({
+const customProcessor = createCustomProcessor<AddStampParameters>(
+  "addStamp",
+  "stamped_output.pdf",
+  {
+    toFiles: (params, files) => {
+      const entries = files.map((file) => ({ file, role: "input" }));
+      if (params.stampType === "image" && params.stampImage) {
+        entries.push({ file: params.stampImage, role: "stamp" });
+      }
+      return entries;
+    },
+    toParams: (p) => ({
+      stampType: p.stampType || "text",
+      stampText: p.stampText,
+      fontSize: p.fontSize,
+      rotation: p.rotation,
+      opacity: p.opacity,
+      position: p.position,
+      customMargin: p.customMargin,
+      customColor: p.customColor.startsWith("#")
+        ? p.customColor
+        : `#${p.customColor}`,
+      pageNumbers: p.pageNumbers,
+    }),
+  },
+);
+
+export const addStampOperationConfig = defineCustomTool({
+  customProcessor,
   validateParams: validateAddStampParameters,
-  buildFormData: buildAddStampFormData,
   toApiParams: addStampToApiParams,
   fromApiParams: addStampFromApiParams,
   operationType: "addStamp",
-  endpoint: ENDPOINT,
+  filePrefix: "stamped_",
   defaultParameters,
 });
 

@@ -33,6 +33,25 @@ import {
 } from "@editor/constants/convertConstants";
 import { useToolCloudStatus } from "@editor/hooks/useToolCloudStatus";
 import { detectFileExtension } from "@editor/utils/fileUtils";
+import { invokeFiles } from "@app/brain/pdf-cpu";
+
+const WASM_RASTER_IMAGE_EXTS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "tif",
+  "tiff",
+  "webp",
+]);
+
+function isWasmSupportedImage(file: File, fromExt: string): boolean {
+  const ext = (
+    fromExt === "any" || fromExt === "image"
+      ? detectFileExtension(file.name)
+      : fromExt
+  ).toLowerCase();
+  return WASM_RASTER_IMAGE_EXTS.has(ext);
+}
 
 /** Only the image and SVG endpoints can combine several uploads in one request. */
 export const shouldProcessFilesSeparately = (
@@ -282,6 +301,41 @@ export const convertProcessor = async (
     ...parameters,
     toExtension: actualToExtension, // Use the mapped extension for decision logic
   });
+
+  if (
+    actualToExtension === "pdf" &&
+    selectedFiles.length > 0 &&
+    selectedFiles.every((f) => isWasmSupportedImage(f, parameters.fromExtension))
+  ) {
+    if (isSeparateProcessing) {
+      const filesOut: File[] = [];
+      for (const file of selectedFiles) {
+        const [pdf] = await invokeFiles("importImages", [file]);
+        if (pdf) {
+          const base = splitFileName(file.name)[0] || "converted";
+          filesOut.push(
+            new File([pdf], `${base}.pdf`, { type: "application/pdf" }),
+          );
+        }
+      }
+      return { files: filesOut, consumedAllInputs: false };
+    }
+    const [combined] = await invokeFiles("importImages", selectedFiles);
+    const baseName =
+      selectedFiles.length === 1
+        ? splitFileName(selectedFiles[0].name)[0] || "converted"
+        : "converted_files";
+    return {
+      files: combined
+        ? [
+            new File([combined], `${baseName}.pdf`, {
+              type: "application/pdf",
+            }),
+          ]
+        : [],
+      consumedAllInputs: selectedFiles.length > 1,
+    };
+  }
 
   if (isSeparateProcessing || parameters.fromExtension === "any") {
     // Individual processing for complex cases (PDF→image, smart detection, etc.)

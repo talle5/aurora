@@ -1,25 +1,36 @@
 import { useTranslation } from "react-i18next";
 import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
-import { CustomProcessorResult, defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
-import { OverlayPdfsParameters } from "@editor/hooks/tools/overlayPdfs/useOverlayPdfsParameters";
+import { defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
+import {
+  OverlayPdfsParameters,
+  defaultParameters,
+  validateOverlayPdfsParameters,
+} from "@app/hooks/tools/overlayPdfs/useOverlayPdfsParameters";
+import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
-// BYPASS: operação ainda não portada para o motor local (WASM).
-// Devolve o arquivo original sem alteração, só pra não quebrar o fluxo da UI.
-// ATENÇÃO: o arquivo original tinha um responseHandler/lógica customizada
-// (verificar histórico do git) que foi removida neste bypass.
-const customProcessor = async (
-  _parameters: OverlayPdfsParameters,
-  files: File[],
-): Promise<CustomProcessorResult> => {
-  console.warn('[overlayPdfs] operação ainda não implementada localmente — bypass ativo, arquivo devolvido sem alteração');
-  return { files, consumedAllInputs: true };
-};
+const customProcessor = createCustomProcessor<OverlayPdfsParameters>(
+  "overlayPdfs",
+  "overlayed_output.pdf",
+  {
+    toFiles: (params, files) => [
+      ...files.map((file) => ({ file, role: "input" })),
+      ...params.overlayFiles.map((file) => ({ file, role: "overlay" })),
+    ],
+    toParams: (p) => ({
+      overlayMode: p.overlayMode,
+      overlayPosition: p.overlayPosition,
+      counts: p.counts,
+    }),
+  },
+);
 
 export const overlayPdfsOperationConfig = defineCustomTool({
   customProcessor,
+  validateParams: validateOverlayPdfsParameters,
   operationType: "overlayPdfs",
   filePrefix: "overlayPdfs_",
+  defaultParameters,
 });
 
 export const useOverlayPdfsOperation = () => {
@@ -28,7 +39,10 @@ export const useOverlayPdfsOperation = () => {
   return useToolOperation<OverlayPdfsParameters>({
     ...overlayPdfsOperationConfig,
     getErrorMessage: createStandardErrorHandler(
-      t("overlay-pdfs.error.failed", "An error occurred while overlaying PDFs."),
+      t(
+        "overlayPdfs.error.failed",
+        "An error occurred while overlaying PDFs.",
+      ),
     ),
   });
 };

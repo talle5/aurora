@@ -9,22 +9,28 @@ const customProcessor = createCustomProcessor<AddWatermarkParameters>(
   "addWaterMark",
   "watermark.pdf",
   {
+    toFiles: (p, files) => {
+      const entries = files.map((file) => ({ file, role: "input" }));
+      if (p.watermarkType === "image" && p.watermarkImage) {
+        entries.push({ file: p.watermarkImage, role: "watermark" });
+      }
+      return entries;
+    },
     toParams: (p: AddWatermarkParameters) => {
-      const pp = {
+      const pp: Record<string, string | number> = {
         points: p.fontSize,
         rotation: p.rotation,
         opacity: p.opacity / 100,
-        // widthSpacer: p.widthSpacer,
-        // heightSpacer: p.heightSpacer,
-        fillColor: p.customColor,
       };
+      if (p.watermarkType !== "image") {
+        pp.fillColor = p.customColor;
+      }
       const value = Object.entries(pp)
         .map(([k, v]) => `${k}:${v}`)
         .join(", ");
-      console.log(value);
       return { watermarkText: p.watermarkText, desc: value };
-    }
-  }
+    },
+  },
 );
 
 export const addWatermarkOperationConfig = defineCustomTool({

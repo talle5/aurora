@@ -151,26 +151,42 @@ func RemoveSignatures(readers []io.ReadSeeker, _ map[string]interface{}, out *by
 	return api.RemoveSignatures(readers[0], out, baseConf())
 }
 
-func AddWaterMark(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	watermarkText, _ := params["watermarkText"].(string)
-	if watermarkText == "" {
-		return errors.New("addWatermark: watermarkText é obrigatório")
-	}
-
-	desc := ""
-	if v, ok := params["desc"].(string); ok {
-		desc = v
-	}
-
+func AddWaterMarkOp(req *OpRequest, out *bytes.Buffer) ([]OutputFileDesc, map[string]interface{}, error) {
+	inputs := req.InputFiles()
 	onTop := true
 	update := false
 
-	wm, err := api.TextWatermark(watermarkText, desc, onTop, update, types.POINTS)
-	if err != nil {
-		return fmt.Errorf("addWatermark: descrição inválida: %w", err)
+	desc := ""
+	if v, ok := req.Params["desc"].(string); ok {
+		desc = v
 	}
 
-	return api.AddWatermarks(readers[0], out, nil, wm, baseConf())
+	var wm *model.Watermark
+	var err error
+
+	if wmImg, ok := req.FileByRole("watermark"); ok {
+		wm, err = api.ImageWatermarkForReader(wmImg.Reader, desc, onTop, update, types.POINTS)
+	} else {
+		watermarkText, _ := req.Params["watermarkText"].(string)
+		if watermarkText == "" {
+			return nil, nil, errors.New("addWatermark: watermarkText ou imagem é obrigatório")
+		}
+		wm, err = api.TextWatermark(watermarkText, desc, onTop, update, types.POINTS)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("addWatermark: descrição inválida: %w", err)
+	}
+
+	if err := api.AddWatermarks(inputs[0].Reader, out, nil, wm, baseConf()); err != nil {
+		return nil, nil, err
+	}
+
+	return []OutputFileDesc{{
+		Name:   "watermarked_output.pdf",
+		Mime:   "application/pdf",
+		Offset: 0,
+		Length: out.Len(),
+	}}, nil, nil
 }
 
 func resolveImageFormat(fileType string) (ext string, mime string) {

@@ -16,7 +16,20 @@ export type PdfMethodName =
   | "removePassword"
   | "getInfo"
   | "booklet"
-  | "singlePage";
+  | "singlePage"
+  | "split"
+  | "collectPages"
+  | "pageLayout"
+  | "changePermissions"
+  | "changeMetadata"
+  | "extractBookmarks"
+  | "addBookmarks"
+  | "overlayPdfs"
+  | "addPageNumbers"
+  | "addStamp"
+  | "addAttachments"
+  | "createPortfolio"
+  | "importImages";
 
 export interface InputFileEntry {
   file: File;
