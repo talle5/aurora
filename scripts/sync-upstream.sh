@@ -254,7 +254,7 @@ pkg.scripts = {
   typecheck: "tsc --noEmit",
   lint: "oxlint",
   test: "vitest run",
-  "wasm:build": "cd pdfcpu-wasm && GOOS=js GOARCH=wasm go build -trimpath -ldflags=\"-s -w\" -o pdfcpu.wasm ./cmd/wasm",
+  "wasm:build": "cd pdfcpu-wasm && GOOS=js GOARCH=wasm go build -trimpath -ldflags=\"-s -w\" -o pdfcpu.wasm ./cmd/wasm && cp \"$(go env GOROOT)/lib/wasm/wasm_exec.js\" ./wasm_exec.js",
   "wasm:fetch": "node scripts/fetch-wasm.mjs"
 };
 

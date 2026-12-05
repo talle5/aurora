@@ -1,27 +1,17 @@
 import { useTranslation } from "react-i18next";
-import {
-  useToolOperation,
-  defineCustomTool,
-  CustomProcessorResult,
-} from "@app/hooks/tools/shared/useToolOperation";
+import { useToolOperation } from "@app/hooks/tools/shared/useToolOperation";
 import { createStandardErrorHandler } from "@app/utils/toolErrorHandler";
+import { defineCustomTool } from "@app/hooks/tools/shared/toolOperationTypes";
 import {
   AddPasswordParameters,
   defaultParameters,
 } from "@app/hooks/tools/addPassword/useAddPasswordParameters";
-import { invoke } from "@app/brain/pdf-cpu";
+import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
-const customProcessor = async (
-  parameters: AddPasswordParameters,
-  files: File[],
-): Promise<CustomProcessorResult> => {
-  console.log(parameters)
-  const resultData = await invoke("encrypt", files,parameters);
-  const file = new File([resultData as BlobPart], "merged_output.pdf", {
-    type: "application/pdf"
-  });
-  return { files: [file], consumedAllInputs: true };
-};
+const customProcessor = createCustomProcessor<AddPasswordParameters>(
+  "encrypt",
+  "protected_output.pdf",
+);
 
 export const addPasswordOperationConfig = defineCustomTool({
   customProcessor,

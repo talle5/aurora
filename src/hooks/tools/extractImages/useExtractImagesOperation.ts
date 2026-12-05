@@ -7,10 +7,8 @@ import { createCustomProcessor } from "@app/brain/pdf-cpu";
 
 const customProcessor = createCustomProcessor<ExtractImagesParameters>(
   "extractImages",
-  (i: number, _total: number, _params: ExtractImagesParameters) => ({
-    name: `page_${i}.pdf`,
-    mimeType: "image/jpeg",
-  }),
+  undefined,
+  { useEngineMetadata: true },
 );
 
 export const extractImagesOperationConfig = defineCustomTool({

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -14,7 +15,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
-func merge(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
+func merge(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
 	return api.MergeRaw(readers, out, false, baseConf())
 }
 
@@ -30,7 +31,7 @@ func rotate(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.B
 	return api.Rotate(readers[0], out, rotation, nil, baseConf())
 }
 
-func optimize(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
+func optimize(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
 	return api.Optimize(readers[0], out, baseConf())
 }
 
@@ -122,12 +123,15 @@ func Rencrypt(readers io.ReadSeeker, out *bytes.Buffer, viewPass string, newview
 	return api.Encrypt(readers, out, conf)
 }
 
-func UnlockForm(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
+func UnlockForm(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
 	return api.UnlockFormFields(readers[0], out, nil, baseConf())
 }
 
 func Zoom(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	escala := params["scaleFactor"].(float64)
+	escala, ok := params["scaleFactor"].(float64)
+	if !ok || escala <= 0 {
+		return errors.New("zoom: scaleFactor numérico positivo é obrigatório")
+	}
 	zoom := model.Zoom{
 		Factor: escala,
 	}
@@ -135,12 +139,15 @@ func Zoom(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buf
 }
 
 func RemovePages(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	pages := params["pageNumbers"].(string)
+	pages, ok := params["pageNumbers"].(string)
+	if !ok || strings.TrimSpace(pages) == "" {
+		return errors.New("removePages: pageNumbers é obrigatório")
+	}
 	listOfPages := strings.Split(pages, ",")
 	return api.RemovePages(readers[0], out, listOfPages, baseConf())
 }
 
-func RemoveSignatures(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
+func RemoveSignatures(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
 	return api.RemoveSignatures(readers[0], out, baseConf())
 }
 
@@ -166,47 +173,86 @@ func AddWaterMark(readers []io.ReadSeeker, params map[string]interface{}, out *b
 	return api.AddWatermarks(readers[0], out, nil, wm, baseConf())
 }
 
-func extractImages(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	imagesPerPage, err := api.ExtractImagesRaw(readers[0], nil, baseConf())
+func resolveImageFormat(fileType string) (ext string, mime string) {
+	switch strings.ToLower(strings.TrimSpace(fileType)) {
+	case "png":
+		return "png", "image/png"
+	case "jpg", "jpeg":
+		return "jpg", "image/jpeg"
+	case "tif", "tiff":
+		return "tif", "image/tiff"
+	case "webp":
+		return "webp", "image/webp"
+	case "jp2":
+		return "jp2", "image/jp2"
+	default:
+		fallback := strings.ToLower(strings.TrimSpace(fileType))
+		if fallback == "" {
+			fallback = "bin"
+		}
+		return fallback, "application/octet-stream"
+	}
+}
+
+func extractImagesOp(req *OpRequest, out *bytes.Buffer) ([]OutputFileDesc, map[string]interface{}, error) {
+	imagesPerPage, err := api.ExtractImagesRaw(req.InputReaders()[0], nil, baseConf())
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
-	var images [][]byte
-	for _, pageImages := range imagesPerPage {
-		for _, img := range pageImages {
-			data, err := io.ReadAll(img)
-			if err != nil {
-				return err
+	var descs []OutputFileDesc
+	idx := 0
+	for pageIdx, pageImages := range imagesPerPage {
+		keys := make([]int, 0, len(pageImages))
+		for k := range pageImages {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+
+		for _, objNr := range keys {
+			img := pageImages[objNr]
+			start := out.Len()
+			if _, err := io.Copy(out, img); err != nil {
+				return nil, nil, err
 			}
-			images = append(images, data)
+			idx++
+			pageNr := img.PageNr
+			if pageNr <= 0 {
+				pageNr = pageIdx + 1
+			}
+			ext, mime := resolveImageFormat(img.FileType)
+			descs = append(descs, OutputFileDesc{
+				Name:   fmt.Sprintf("page_%d_img_%d.%s", pageNr, idx, ext),
+				Mime:   mime,
+				Offset: start,
+				Length: out.Len() - start,
+			})
 		}
 	}
 
-	out.Write(encodeFileList(images))
-	return nil
+	return descs, map[string]interface{}{"imageCount": len(descs)}, nil
 }
 
 func RemovePass(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	pass := params["password"].(string)
+	pass, _ := params["password"].(string)
 	conf := baseConf()
 	conf.OwnerPW = pass
+	conf.UserPW = pass
 	return api.Decrypt(readers[0], out, conf)
 }
 
-func GetInfo(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-	PdfInfo, err := api.PDFInfo(readers[0], "magicname.pdf", nil, true, baseConf())
+func GetInfo(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
+	pdfInfo, err := api.PDFInfo(readers[0], "magicname.pdf", nil, true, baseConf())
 	if err != nil {
 		return err
 	}
 
-	result, err := json.Marshal(PdfInfo)
+	result, err := json.Marshal(pdfInfo)
 	if err != nil {
 		return err
 	}
 
 	out.Write(result)
-
 	return nil
 }
 
@@ -231,7 +277,7 @@ func Booklet(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.
 	return api.Booklet(readers[0], out, nil, nil, nup, conf)
 }
 
-func SinglePage(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
+func SinglePage(readers []io.ReadSeeker, _ map[string]interface{}, out *bytes.Buffer) error {
 	conf := baseConf()
 	conf.Cmd = model.NUP
 
@@ -260,10 +306,3 @@ func SinglePage(readers []io.ReadSeeker, params map[string]interface{}, out *byt
 
 	return api.Write(ctx, out, conf)
 }
-
-// func RemoveSignatures(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-// 	return api.RemoveSignatures(readers[0], out, baseConf())
-// }
-// func RemoveSignatures(readers []io.ReadSeeker, params map[string]interface{}, out *bytes.Buffer) error {
-// 	return api.RemoveSignatures(readers[0], out, baseConf())
-// }

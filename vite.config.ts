@@ -138,6 +138,7 @@ export default defineConfig(async ({ mode, command }) => {
         "@app": path.resolve(__dirname, "src"),
         "@editor": path.resolve(__dirname, "src"),
       },
+      dedupe: ["react", "react-dom"],
     },
     plugins: [
       iconSvgr(),
@@ -219,6 +220,7 @@ export default defineConfig(async ({ mode, command }) => {
       },
     },
     optimizeDeps: {
+      include: ["react", "react-dom", "react/jsx-runtime", "react-i18next"],
       exclude: ["@embedpdf/pdfium"],
     },
     // base: "./" produces relative asset URLs which work when dist/ is served

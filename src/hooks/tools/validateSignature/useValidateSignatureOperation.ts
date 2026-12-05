@@ -73,7 +73,10 @@ export const useValidateSignatureOperation =
 
           for (const file of selectedFiles) {
             try {
-              const resultBytes = await invoke("validateSignatures", [file]);
+              const [resultBytes] = await invoke("validateSignatures", [file]);
+              if (!resultBytes) {
+                throw new Error("Empty validation response");
+              }
               const jsonString = new TextDecoder("utf-8").decode(resultBytes);
               const data = JSON.parse(jsonString) as SignatureValidationBackendResult[];
 

@@ -1,22 +1,14 @@
+//go:build js && wasm
+
 package main
 
 import (
-	"bytes"
-	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"runtime/debug"
 	"syscall/js"
-
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	"unsafe"
 )
-
-func baseConf() *model.Configuration {
-	conf := mutableConf
-	return &conf
-}
 
 func jsPromise(fn func(resolve, reject js.Value)) js.Value {
 	var handler js.Func
@@ -28,136 +20,78 @@ func jsPromise(fn func(resolve, reject js.Value)) js.Value {
 		go fn(resolve, reject)
 		return nil
 	})
-	promiseConstructor := js.Global().Get("Promise")
-	return promiseConstructor.New(handler)
+	return js.Global().Get("Promise").New(handler)
 }
 
-func bytesToReaders(files [][]byte) []io.ReadSeeker {
-	readers := make([]io.ReadSeeker, len(files))
-	for i, f := range files {
-		readers[i] = bytes.NewReader(f)
-	}
-	return readers
-}
-
-func parseInput(args []js.Value, minFiles int) (*Envelope, error) {
-	if len(args) < 1 {
-		return nil, errors.New("esperado 1 argumento (envelope)")
-	}
-
-	jsBuf := args[0]
-	rawEnvelope := make([]byte, jsBuf.Get("length").Int())
-	js.CopyBytesToGo(rawEnvelope, jsBuf)
-
-	envelope, err := decodeEnvelope(rawEnvelope)
+func registerBridge(arena *BufferArena) {
+	manifestJSON, err := json.Marshal(buildManifest(operationRegistry))
 	if err != nil {
-		return nil, err
+		panic(fmt.Sprintf("falha ao serializar manifesto WASM: %v", err))
 	}
+	manifestStr := string(manifestJSON)
 
-	if len(envelope.Files) < minFiles {
-		return nil, fmt.Errorf("são necessários pelo menos %d arquivo(s)", minFiles)
-	}
+	js.Global().Set("pdfcpuGetManifest", js.FuncOf(func(this js.Value, args []js.Value) any {
+		return manifestStr
+	}))
 
-	return envelope, nil
-}
+	js.Global().Set("pdfcpuAllocInput", js.FuncOf(func(this js.Value, args []js.Value) any {
+		if len(args) < 1 {
+			return uint32(0)
+		}
+		n := args[0].Int()
+		slice := arena.AcquireInput(n)
+		if len(slice) == 0 {
+			return uint32(0)
+		}
+		return uint32(uintptr(unsafe.Pointer(&slice[0])))
+	}))
 
-func wrapOperation(name string, minFiles int, multiFile bool, fn envelopeOperation) js.Func {
-	return js.FuncOf(func(this js.Value, args []js.Value) any {
-		return jsPromise(func(resolve, reject js.Value) {
-			defer func() {
-				if r := recover(); r != nil {
-					debug.PrintStack()
-					reject.Invoke(fmt.Sprintf("%s: panic recuperado: %v", name, r))
+	runAsync := func(fn func(rawReq string) (ExecResponse, error)) js.Func {
+		return js.FuncOf(func(this js.Value, args []js.Value) any {
+			return jsPromise(func(resolve, reject js.Value) {
+				defer func() {
+					if r := recover(); r != nil {
+						debug.PrintStack()
+						arena.Release()
+						reject.Invoke(fmt.Sprintf("pdfcpu-wasm panic: %v", r))
+					}
+				}()
+
+				if len(args) < 1 {
+					arena.Release()
+					reject.Invoke("esperado 1 argumento JSON")
+					return
 				}
-			}()
 
-			envelope, err := parseInput(args, minFiles)
-			if err != nil {
-				reject.Invoke(fmt.Sprintf("%s: %v", name, err))
-				return
-			}
+				res, err := fn(args[0].String())
+				if err != nil {
+					arena.Release()
+					reject.Invoke(err.Error())
+					return
+				}
 
-			var out bytes.Buffer
-			if err := fn(bytesToReaders(envelope.Files), envelope.Params, &out); err != nil {
-				reject.Invoke(fmt.Sprintf("%s: %v", name, err))
-				return
-			}
+				resJSON, err := json.Marshal(res)
+				if err != nil {
+					arena.Release()
+					reject.Invoke(fmt.Sprintf("falha ao serializar resposta JSON: %v", err))
+					return
+				}
 
-			var fileList []byte
-			if multiFile {
-				fileList = out.Bytes() // já é uma lista pronta, só usa direto
-			} else {
-				fileList = encodeFileList([][]byte{out.Bytes()}) // embrulha o único resultado
-			}
-
-			outBytes := wrapWithMagicAndParams(fileList) // adiciona magic+paramsLen no envelope final
-			jsResult := js.Global().Get("Uint8Array").New(len(outBytes))
-			js.CopyBytesToJS(jsResult, outBytes)
-			resolve.Invoke(jsResult)
+				resolve.Invoke(string(resJSON))
+			})
 		})
-	})
-}
-
-func decodeEnvelope(buf []byte) (*Envelope, error) {
-	if len(buf) < 8 || string(buf[:4]) != string(magic) {
-		return nil, errors.New("envelope inválido: magic bytes não batem")
-	}
-	offset := 4
-
-	fileCount := binary.LittleEndian.Uint32(buf[offset:])
-	offset += 4
-
-	files := make([][]byte, fileCount)
-	for i := uint32(0); i < fileCount; i++ {
-		if offset+4 > len(buf) {
-			return nil, fmt.Errorf("envelope truncado no arquivo %d", i)
-		}
-		length := binary.LittleEndian.Uint32(buf[offset:])
-		offset += 4
-		if offset+int(length) > len(buf) {
-			return nil, fmt.Errorf("envelope truncado: arquivo %d declara %d bytes além do buffer", i, length)
-		}
-		files[i] = buf[offset : offset+int(length)]
-		offset += int(length)
 	}
 
-	if offset+4 > len(buf) {
-		return nil, errors.New("envelope truncado nos parâmetros")
-	}
-	paramsLen := binary.LittleEndian.Uint32(buf[offset:])
-	offset += 4
+	js.Global().Set("pdfcpuExec", runAsync(func(rawReq string) (ExecResponse, error) {
+		return executeRequest(arena, rawReq)
+	}))
 
-	var params map[string]interface{}
-	if paramsLen > 0 {
-		if err := json.Unmarshal(buf[offset:offset+int(paramsLen)], &params); err != nil {
-			return nil, fmt.Errorf("params JSON inválido: %w", err)
-		}
-	}
+	js.Global().Set("pdfcpuPipeline", runAsync(func(rawReq string) (ExecResponse, error) {
+		return executePipeline(arena, rawReq)
+	}))
 
-	return &Envelope{Files: files, Params: params}, nil
-}
-
-func encodeFileList(files [][]byte) []byte {
-	totalSize := 4
-	for _, f := range files {
-		totalSize += 4 + len(f)
-	}
-	buf := make([]byte, 0, totalSize)
-	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(files)))
-	for _, f := range files {
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(f)))
-		buf = append(buf, f...)
-	}
-	return buf
-}
-
-// fecha o envelope completo — magic + (fileList já pronto) + params
-func wrapWithMagicAndParams(fileListBytes []byte) []byte {
-	paramsBytes := []byte("{}")
-	buf := make([]byte, 0, len(magic)+len(fileListBytes)+4+len(paramsBytes))
-	buf = append(buf, magic...)
-	buf = append(buf, fileListBytes...)
-	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(paramsBytes)))
-	buf = append(buf, paramsBytes...)
-	return buf
+	js.Global().Set("pdfcpuRelease", js.FuncOf(func(this js.Value, args []js.Value) any {
+		arena.Release()
+		return nil
+	}))
 }
